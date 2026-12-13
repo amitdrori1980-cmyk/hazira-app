@@ -3,6 +3,32 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import EquipmentContent from '../equipment/EquipmentContent'
 import StorageContent from '../storage/StorageContent'
+// HAZIRA-GEAR-BOARDLAYOUTS-V3
+
+// פריסות פיזיות של הארונות. key = הערך שנשמר ב-DB (עמודת cell), label = מה שמוצג.
+// col/row = מיקום ברשת (משמאל לימין, מלמעלה למטה), rowSpan = כמה שורות התא תופס.
+const LAYOUTS = {
+  japan: {
+    cols: '1fr 1fr 1fr',
+    cells: [1,2,3,4,5,6,7,8,9].map(n => ({ key: n, label: String(n), col: ((n-1)%3)+1, row: Math.floor((n-1)/3)+1 })),
+  },
+  aya: {
+    cols: '1fr 1fr 1fr',
+    cells: [
+      { key: 1, label: 'A', col: 1, row: 1 }, { key: 2, label: 'B', col: 2, row: 1 }, { key: 3, label: 'C', col: 3, row: 1 },
+      { key: 4, label: 'D', col: 1, row: 2 }, { key: 5, label: 'E', col: 2, row: 2 }, { key: 6, label: 'F', col: 3, row: 2, rowSpan: 2 },
+      { key: 7, label: 'G', col: 1, row: 3 }, { key: 8, label: 'H', col: 2, row: 3 },
+    ],
+  },
+  napa: {
+    cols: '2fr 1fr 1fr',
+    cells: [
+      { key: 1, label: 'J', col: 1, row: 1 }, { key: 2, label: 'K', col: 2, row: 1 },
+      { key: 3, label: 'L', col: 1, row: 2 }, { key: 4, label: 'M', col: 2, row: 2 }, { key: 7, label: 'P', col: 3, row: 2, rowSpan: 2 },
+      { key: 5, label: 'N', col: 1, row: 3 }, { key: 6, label: 'O', col: 2, row: 3 },
+    ],
+  },
+}
 
 export default function GearPage() {
   const [tab, setTab] = useState('equipment')
@@ -23,15 +49,16 @@ export default function GearPage() {
       </div>
       {tab === 'equipment' && <EquipmentContent />}
       {tab === 'storage' && <StorageContent />}
-      {tab === 'japan' && <BoardContent label="יפן" rowsTable="japan_rows" cellsTable="japan_cells" />}
-      {tab === 'aya' && <BoardContent label="איה" rowsTable="aya_rows" cellsTable="aya_cells" />}
-      {tab === 'napa' && <BoardContent label="נאפה" rowsTable="napa_rows" cellsTable="napa_cells" />}
+      {tab === 'japan' && <BoardContent label="יפן" rowsTable="japan_rows" cellsTable="japan_cells" layout={LAYOUTS.japan} />}
+      {tab === 'aya' && <BoardContent label="איה" rowsTable="aya_rows" cellsTable="aya_cells" layout={LAYOUTS.aya} />}
+      {tab === 'napa' && <BoardContent label="נאפה" rowsTable="napa_rows" cellsTable="napa_cells" layout={LAYOUTS.napa} />}
     </div>
   )
 }
 
-function BoardContent({ label, rowsTable, cellsTable }) {
-  const CELLS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+function BoardContent({ label, rowsTable, cellsTable, layout }) {
+  const CELLS = layout.cells
+  const cellLabel = key => (CELLS.find(c => c.key === key)?.label ?? String(key))
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [openCell, setOpenCell] = useState(null)
@@ -105,7 +132,7 @@ function BoardContent({ label, rowsTable, cellsTable }) {
             className="flex items-center gap-1.5 text-[13px] text-gray-500 hover:text-[#E0197D]">
             <i className="ti ti-chevron-right" style={{fontSize:16}}/> חזרה
           </button>
-          <div className="text-[15px] font-semibold text-gray-800">{label} {openCell}</div>
+          <div className="text-[15px] font-semibold text-gray-800">{label} {cellLabel(openCell)}</div>
         </div>
         <div className="bg-white border border-gray-100 rounded-xl overflow-hidden">
           {list.length === 0 && (
@@ -134,18 +161,20 @@ function BoardContent({ label, rowsTable, cellsTable }) {
     )
   }
 
-  // ---- Grid view: 9 clickable tiles ----
+  // ---- Grid view: tiles placed by the physical cabinet layout (left-to-right) ----
   return (
-    <div className="grid grid-cols-3 gap-2 md:gap-3 max-w-3xl">
-      {CELLS.map(cell => {
-        const count = cellRows(cell).length
+    <div className="grid gap-2 md:gap-3 max-w-3xl auto-rows-[6rem] md:auto-rows-[8rem]" dir="ltr"
+      style={{ gridTemplateColumns: layout.cols }}>
+      {CELLS.map(c => {
+        const count = cellRows(c.key).length
         return (
-          <button key={cell} onClick={() => setOpenCell(cell)}
-            className="bg-white border-2 border-gray-200 rounded-2xl h-24 md:h-32 px-1 flex flex-col items-center justify-center text-center hover:border-[#E0197D] hover:bg-gray-50 transition-colors">
-            <div className="text-[13px] md:text-[16px] font-semibold text-gray-800">{label} {cell}</div>
+          <button key={c.key} onClick={() => setOpenCell(c.key)} dir="rtl"
+            style={{ gridColumn: c.col, gridRow: c.rowSpan ? `${c.row} / span ${c.rowSpan}` : c.row }}
+            className="bg-white border-2 border-gray-200 rounded-2xl h-full px-1 flex flex-col items-center justify-center text-center hover:border-[#E0197D] hover:bg-gray-50 transition-colors">
+            <div className="text-[13px] md:text-[16px] font-semibold text-gray-800">{label} {c.label}</div>
             <div className="text-[10px] md:text-[11px] text-gray-400 mt-0.5 md:mt-1">{count} שורות</div>
-            {cellMeta[cell] && (
-              <div className="text-[8px] md:text-[10px] text-gray-700 mt-0.5 md:mt-1 leading-tight break-words">תאריך עדכון: {fmtUpdated(cellMeta[cell])}</div>
+            {cellMeta[c.key] && (
+              <div className="text-[8px] md:text-[10px] text-gray-700 mt-0.5 md:mt-1 leading-tight break-words">תאריך עדכון: {fmtUpdated(cellMeta[c.key])}</div>
             )}
           </button>
         )
