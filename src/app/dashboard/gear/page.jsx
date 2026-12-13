@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import EquipmentContent from '../equipment/EquipmentContent'
 import StorageContent from '../storage/StorageContent'
-// HAZIRA-GEAR-BOARDLAYOUTS-V3
+// HAZIRA-GEAR-BOARDLAYOUTS-V4
 
 // פריסות פיזיות של הארונות. key = הערך שנשמר ב-DB (עמודת cell), label = מה שמוצג.
 // col/row = מיקום ברשת (משמאל לימין, מלמעלה למטה), rowSpan = כמה שורות התא תופס.
@@ -23,9 +23,10 @@ const LAYOUTS = {
   napa: {
     cols: '2fr 1fr 1fr',
     cells: [
-      { key: 1, label: 'J', col: 1, row: 1 }, { key: 2, label: 'K', col: 2, row: 1 },
-      { key: 3, label: 'L', col: 1, row: 2 }, { key: 4, label: 'M', col: 2, row: 2 }, { key: 7, label: 'P', col: 3, row: 2, rowSpan: 2 },
-      { key: 5, label: 'N', col: 1, row: 3 }, { key: 6, label: 'O', col: 2, row: 3 },
+      { key: 8, label: 'מעל', col: 1, row: 1, colSpan: 3 },
+      { key: 1, label: 'J', col: 1, row: 2 }, { key: 2, label: 'K', col: 2, row: 2 },
+      { key: 3, label: 'L', col: 1, row: 3 }, { key: 4, label: 'M', col: 2, row: 3 }, { key: 7, label: 'P', col: 3, row: 3, rowSpan: 2 },
+      { key: 5, label: 'N', col: 1, row: 4 }, { key: 6, label: 'O', col: 2, row: 4 },
     ],
   },
 }
@@ -169,7 +170,7 @@ function BoardContent({ label, rowsTable, cellsTable, layout }) {
         const count = cellRows(c.key).length
         return (
           <button key={c.key} onClick={() => setOpenCell(c.key)} dir="rtl"
-            style={{ gridColumn: c.col, gridRow: c.rowSpan ? `${c.row} / span ${c.rowSpan}` : c.row }}
+            style={{ gridColumn: c.colSpan ? `${c.col} / span ${c.colSpan}` : c.col, gridRow: c.rowSpan ? `${c.row} / span ${c.rowSpan}` : c.row }}
             className="bg-white border-2 border-gray-200 rounded-2xl h-full px-1 flex flex-col items-center justify-center text-center hover:border-[#E0197D] hover:bg-gray-50 transition-colors">
             <div className="text-[13px] md:text-[16px] font-semibold text-gray-800">{label} {c.label}</div>
             <div className="text-[10px] md:text-[11px] text-gray-400 mt-0.5 md:mt-1">{count} שורות</div>
