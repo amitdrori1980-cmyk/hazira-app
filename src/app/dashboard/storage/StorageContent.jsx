@@ -1,9 +1,12 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
-// HAZIRA-STORAGE-OPENADD-V1
+import { BOARDS, cellLabelOf } from '../gear/layouts'
+// HAZIRA-STORAGE-BOARDSEARCH-V2
 
-export default function StorageContent() {
+const norm = s => (s || '').normalize('NFC').trim().toLowerCase()
+
+export default function StorageContent({ onOpenBoardCell }) {
   const [items, setItems] = useState([])
   const [loading, setLoading] = useState(true)
   const [isManager, setIsManager] = useState(false)
@@ -12,6 +15,7 @@ export default function StorageContent() {
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState(null)
   const [editVal, setEditVal] = useState({})
+  const [boardRows, setBoardRows] = useState([])   // שורות מהארונות יפן/איה/נאפה
 
   useEffect(() => { load() }, [])
 
@@ -22,6 +26,13 @@ export default function StorageContent() {
     const { data } = await supabase.from('storage_items').select('*').order('name')
     setItems(data || [])
     setLoading(false)
+    // ארונות — נטענים ברקע, לא חוסמים את המסך
+    const all = []
+    for (const b of BOARDS) {
+      const { data: rows } = await supabase.from(b.rowsTable).select('id, cell, content, position')
+      ;(rows || []).forEach(r => { if (r.content?.trim()) all.push({ ...r, boardId: b.id, boardLabel: b.label }) })
+    }
+    setBoardRows(all)
   }
 
   async function addItem(e) {
@@ -64,7 +75,10 @@ export default function StorageContent() {
     XLSX.writeFile(wb, 'storage.xlsx')
   }
 
-  const filtered = search ? items.filter(i => i.name?.includes(search) || i.location?.includes(search)) : items
+  const q = norm(search)
+  const filtered = q ? items.filter(i => norm(i.name).includes(q) || norm(i.location).includes(q) || norm(i.notes).includes(q)) : items
+  const boardHits = q ? boardRows.filter(r => norm(r.content).includes(q))
+    .sort((a, b) => a.boardId.localeCompare(b.boardId) || a.cell - b.cell || (a.position || 0) - (b.position || 0)) : []
 
   if (loading) return <div className="text-center py-8 text-gray-400 text-sm">טוען...</div>
 
@@ -121,8 +135,25 @@ export default function StorageContent() {
             )}
           </div>
         ))}
-        {filtered.length === 0 && <p className="text-center text-gray-400 text-sm py-4">אין פריטים</p>}
+        {filtered.length === 0 && boardHits.length === 0 && <p className="text-center text-gray-400 text-sm py-4">אין פריטים</p>}
       </div>
+      {boardHits.length > 0 && (
+        <div className="mt-5">
+          <p className="text-[11px] text-gray-400 mb-2 px-1">בארונות (יפן / איה / נאפה)</p>
+          <div className="space-y-2">
+            {boardHits.map(r => (
+              <button key={r.boardId + '-' + r.id} onClick={() => onOpenBoardCell?.(r.boardId, r.cell)}
+                className="w-full text-right bg-white border border-gray-100 rounded-xl p-3 flex items-center justify-between hover:border-[#E0197D] transition-colors">
+                <div>
+                  <p className="text-[13px] font-medium text-gray-700">{r.content}</p>
+                  <p className="text-[11px] text-gray-400">{r.boardLabel} {cellLabelOf(r.boardId, r.cell)}</p>
+                </div>
+                <i className="ti ti-chevron-left text-gray-300" style={{fontSize:14}}/>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

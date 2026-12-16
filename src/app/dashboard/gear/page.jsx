@@ -3,38 +3,15 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import EquipmentContent from '../equipment/EquipmentContent'
 import StorageContent from '../storage/StorageContent'
-// HAZIRA-GEAR-BOARDLAYOUTS-V4
-
-// פריסות פיזיות של הארונות. key = הערך שנשמר ב-DB (עמודת cell), label = מה שמוצג.
-// col/row = מיקום ברשת (משמאל לימין, מלמעלה למטה), rowSpan = כמה שורות התא תופס.
-const LAYOUTS = {
-  japan: {
-    cols: '1fr 1fr 1fr',
-    cells: [1,2,3,4,5,6,7,8,9].map(n => ({ key: n, label: String(n), col: ((n-1)%3)+1, row: Math.floor((n-1)/3)+1 })),
-  },
-  aya: {
-    cols: '1fr 1fr 1fr',
-    cells: [
-      { key: 1, label: 'A', col: 1, row: 1 }, { key: 2, label: 'B', col: 2, row: 1 }, { key: 3, label: 'C', col: 3, row: 1 },
-      { key: 4, label: 'D', col: 1, row: 2 }, { key: 5, label: 'E', col: 2, row: 2 }, { key: 6, label: 'F', col: 3, row: 2, rowSpan: 2 },
-      { key: 7, label: 'G', col: 1, row: 3 }, { key: 8, label: 'H', col: 2, row: 3 },
-    ],
-  },
-  napa: {
-    cols: '2fr 1fr 1fr',
-    cells: [
-      { key: 8, label: 'מעל', col: 1, row: 1, colSpan: 3 },
-      { key: 1, label: 'J', col: 1, row: 2 }, { key: 2, label: 'K', col: 2, row: 2 },
-      { key: 3, label: 'L', col: 1, row: 3 }, { key: 4, label: 'M', col: 2, row: 3 }, { key: 7, label: 'P', col: 3, row: 3, rowSpan: 2 },
-      { key: 5, label: 'N', col: 1, row: 4 }, { key: 6, label: 'O', col: 2, row: 4 },
-    ],
-  },
-}
+// HAZIRA-GEAR-BOARDSEARCH-V5
+import { LAYOUTS, BOARDS } from './layouts'
 
 export default function GearPage() {
   const [tab, setTab] = useState('equipment')
+  const [jumpCell, setJumpCell] = useState(null)
+  function openBoardCell(boardId, key) { setJumpCell({ boardId, key }); setTab(boardId) }
   const tabBtn = (id, label) => (
-    <button onClick={() => setTab(id)}
+    <button onClick={() => { setJumpCell(null); setTab(id) }}
       className={`text-[13px] px-4 py-1.5 rounded-lg font-medium transition-colors ${tab === id ? 'bg-[#E0197D] text-white' : 'text-gray-500 hover:text-[#E0197D]'}`}>
       {label}
     </button>
@@ -49,20 +26,21 @@ export default function GearPage() {
         {tabBtn('napa', 'נאפה')}
       </div>
       {tab === 'equipment' && <EquipmentContent />}
-      {tab === 'storage' && <StorageContent />}
-      {tab === 'japan' && <BoardContent label="יפן" rowsTable="japan_rows" cellsTable="japan_cells" layout={LAYOUTS.japan} />}
-      {tab === 'aya' && <BoardContent label="איה" rowsTable="aya_rows" cellsTable="aya_cells" layout={LAYOUTS.aya} />}
-      {tab === 'napa' && <BoardContent label="נאפה" rowsTable="napa_rows" cellsTable="napa_cells" layout={LAYOUTS.napa} />}
+      {tab === 'storage' && <StorageContent onOpenBoardCell={openBoardCell} />}
+      {BOARDS.map(b => tab === b.id && (
+        <BoardContent key={b.id} label={b.label} rowsTable={b.rowsTable} cellsTable={b.cellsTable} layout={LAYOUTS[b.id]}
+          initialCell={jumpCell?.boardId === b.id ? jumpCell.key : null} />
+      ))}
     </div>
   )
 }
 
-function BoardContent({ label, rowsTable, cellsTable, layout }) {
+function BoardContent({ label, rowsTable, cellsTable, layout, initialCell = null }) {
   const CELLS = layout.cells
   const cellLabel = key => (CELLS.find(c => c.key === key)?.label ?? String(key))
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
-  const [openCell, setOpenCell] = useState(null)
+  const [openCell, setOpenCell] = useState(initialCell)
   const [cellMeta, setCellMeta] = useState({})
   const dirty = useRef(new Set())
 
