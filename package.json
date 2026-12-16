@@ -8,16 +8,19 @@
     "start": "next start"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "^2.5.0",
     "@supabase/auth-helpers-nextjs": "^0.10.0",
     "@supabase/supabase-js": "^2.43.4",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "mcp-handler": "^2.6.0",
     "next": "14.2.3",
     "react": "^18",
     "react-dom": "^18",
     "web-push": "^3.6.7",
     "xlsx": "^0.18.5",
-    "xlsx-js-style": "^1.2.0"
+    "xlsx-js-style": "^1.2.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20",
