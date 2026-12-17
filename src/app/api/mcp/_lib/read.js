@@ -190,12 +190,12 @@ export function registerReadTools(server) {
     annotations: RO,
   }, async ({ include_done }) => {
     const sb = db()
-    let q = sb.from('tasks').select('id,title,body,priority,done,dept,created_by_name,created_at').order('created_at', { ascending: false }).limit(100)
+    let q = sb.from('tasks').select('id,title,body,priority,done,dept,due_date,created_by_name,created_at').order('created_at', { ascending: false }).limit(100)
     if (!include_done) q = q.eq('done', false)
     const { data, error } = await q
     if (error) return text('שגיאה: ' + error.message)
     if (!data?.length) return text('אין משימות.')
-    return text(data.map(t => `  • ${t.done ? '✓ ' : ''}${t.title || '(ללא כותרת)'}${t.priority ? ' · ' + t.priority : ''}${t.dept ? ' · ' + t.dept : ''}${t.body ? '\n    ' + t.body.slice(0, 120) : ''} [${t.id}]`).join('\n'))
+    return text(data.map(t => `  • ${t.done ? '✓ ' : ''}${t.title || '(ללא כותרת)'}${t.priority ? ' · ' + t.priority : ''}${t.due_date ? ' · יעד ' + fmt(t.due_date) : ''}${t.dept ? ' · ' + t.dept : ''}${t.body ? '\n    ' + t.body.slice(0, 120) : ''} [${t.id}]`).join('\n'))
   })
 
   server.registerTool('recent_activity', {

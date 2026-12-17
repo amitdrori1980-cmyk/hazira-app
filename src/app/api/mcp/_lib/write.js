@@ -1,4 +1,4 @@
-// HAZIRA-MCP-WRITE-V1
+// HAZIRA-MCP-WRITE-V2
 // כלי כתיבה: כולם עם dry_run, רישום ביומן פעולות, ומטא-דאטה readOnlyHint:false.
 // כלי מחיקה וכלי שליחת הודעות מסומנים destructiveHint:true.
 import { z } from 'zod'
@@ -357,11 +357,13 @@ export function registerWriteTools(server) {
     inputSchema: z.object({
       title: z.string().min(1), body: z.string().optional().describe('פירוט'),
       priority: z.enum(['רגיל', 'דחוף']).default('רגיל'),
+      due_date: z.string().optional().describe('תאריך יעד YYYY-MM-DD (מופיע בלוח המשימות לפי יום)'),
       assignee_name: z.string().optional().describe('שם המשתמש שאחראי (מתוך הפרופילים באפליקציה)'),
       dry_run: DRY,
     }),
     annotations: W,
   }, async (a) => {
+    if (a.due_date && !isDate(a.due_date)) return err('due_date חייב להיות YYYY-MM-DD')
     const sb = db()
     let assignee = null
     if (a.assignee_name) {
@@ -370,8 +372,8 @@ export function registerWriteTools(server) {
       if (data.length > 1) return err('כמה משתמשים מתאימים: ' + data.map(p => p.full_name).join(', '))
       assignee = data[0]
     }
-    const payload = { title: nn(a.title), body: a.body || '', done: false, visible_to: [], priority: a.priority, assignee_id: assignee?.id || null, created_by: null, created_by_name: 'Claude' }
-    const what = `יצירת משימה "${payload.title}" (${a.priority})${assignee ? ' — אחראי: ' + assignee.full_name : ''}${a.body ? '\n  ' + a.body : ''}`
+    const payload = { title: nn(a.title), body: a.body || '', done: false, visible_to: [], priority: a.priority, due_date: a.due_date || null, assignee_id: assignee?.id || null, created_by: null, created_by_name: 'Claude' }
+    const what = `יצירת משימה "${payload.title}" (${a.priority})${a.due_date ? ' — יעד: ' + fmt(a.due_date) : ''}${assignee ? ' — אחראי: ' + assignee.full_name : ''}${a.body ? '\n  ' + a.body : ''}`
     if (dry_run_of(a)) return dry(what)
     const { data, error } = await sb.from('tasks').insert(payload).select().single()
     if (error) return err(error.message)
@@ -385,6 +387,7 @@ export function registerWriteTools(server) {
     inputSchema: z.object({
       task_id: z.string().optional(), match: z.string().optional().describe('חלק מהכותרת (אם אין מזהה)'),
       new_title: z.string().optional(), new_body: z.string().optional(), new_priority: z.enum(['רגיל', 'דחוף']).optional(), done: z.boolean().optional(),
+      new_due_date: z.string().optional().describe('תאריך יעד YYYY-MM-DD, או "" למחיקת התאריך'),
       dry_run: DRY,
     }),
     annotations: W,
@@ -396,8 +399,9 @@ export function registerWriteTools(server) {
     if (a.new_body !== undefined) patch.body = a.new_body
     if (a.new_priority !== undefined) patch.priority = a.new_priority
     if (a.done !== undefined) patch.done = a.done
+    if (a.new_due_date !== undefined) { if (a.new_due_date && !isDate(a.new_due_date)) return err('new_due_date חייב להיות YYYY-MM-DD'); patch.due_date = a.new_due_date || null }
     if (!Object.keys(patch).length) return err('לא צוין שום שדה לעדכון.')
-    const changes = Object.entries(patch).map(([k, v]) => `  ${k}: "${task[k] ?? ''}" → "${v}"`).join('\n')
+    const changes = Object.entries(patch).map(([k, v]) => `  ${k}: "${task[k] ?? ''}" → "${v ?? ''}"`).join('\n')
     const what = `עדכון משימה "${task.title}" [${task.id}]:\n${changes}`
     if (dry_run_of(a)) return dry(what)
     const { error } = await sb.from('tasks').update(patch).eq('id', task.id)
