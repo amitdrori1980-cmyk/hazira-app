@@ -1,9 +1,9 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
-import { BOARDS, cellLabelOf } from '../gear/layouts'
+import { BOARDS, WALL_BOARDS, anyCellLabel } from '../gear/layouts'
 import { getCached, setCached } from '@/lib/pageCache'
-// HAZIRA-STORAGE-FASTLOAD-V3
+// HAZIRA-STORAGE-CONTAINERS-V4
 
 const norm = s => (s || '').normalize('NFC').trim().toLowerCase()
 
@@ -26,12 +26,13 @@ export default function StorageContent({ onOpenBoardCell }) {
     setIsManager(p?.is_manager || false)
     const cached = getCached('storage:all')
     if (cached) { setItems(cached.items); setBoardRows(cached.all); setLoading(false) }
+    const ALL_BOARDS = [...BOARDS, ...WALL_BOARDS]
     const [{ data }, ...boardRes] = await Promise.all([
       supabase.from('storage_items').select('*').order('name'),
-      ...BOARDS.map(b => supabase.from(b.rowsTable).select('id, cell, content, position')),
+      ...ALL_BOARDS.map(b => { const q = supabase.from(b.rowsTable).select('id, cell, content, position'); return b.scope ? q.eq(b.scope.col, b.scope.val) : q }),
     ])
     const all = []
-    BOARDS.forEach((b, i) => { (boardRes[i].data || []).forEach(r => { if (r.content?.trim()) all.push({ ...r, boardId: b.id, boardLabel: b.label }) }) })
+    ALL_BOARDS.forEach((b, i) => { (boardRes[i].data || []).forEach(r => { if (r.content?.trim()) all.push({ ...r, boardId: b.id, boardLabel: b.label }) }) })
     setCached('storage:all', { items: data || [], all })
     setItems(data || [])
     setBoardRows(all)
@@ -142,14 +143,14 @@ export default function StorageContent({ onOpenBoardCell }) {
       </div>
       {boardHits.length > 0 && (
         <div className="mt-5">
-          <p className="text-[11px] text-gray-400 mb-2 px-1">בארונות (יפן / איה / נאפה)</p>
+          <p className="text-[11px] text-gray-400 mb-2 px-1">בארונות ובמכולות</p>
           <div className="space-y-2">
             {boardHits.map(r => (
               <button key={r.boardId + '-' + r.id} onClick={() => onOpenBoardCell?.(r.boardId, r.cell)}
                 className="w-full text-right bg-white border border-gray-100 rounded-xl p-3 flex items-center justify-between hover:border-[#E0197D] transition-colors">
                 <div>
                   <p className="text-[13px] font-medium text-gray-700">{r.content}</p>
-                  <p className="text-[11px] text-gray-400">{r.boardLabel} {cellLabelOf(r.boardId, r.cell)}</p>
+                  <p className="text-[11px] text-gray-400">{r.boardLabel} · {anyCellLabel(r.boardId, r.cell)}</p>
                 </div>
                 <i className="ti ti-chevron-left text-gray-300" style={{fontSize:14}}/>
               </button>

@@ -1,10 +1,10 @@
-// HAZIRA-MCP-WRITE-V2
+// HAZIRA-MCP-WRITE-V3
 // כלי כתיבה: כולם עם dry_run, רישום ביומן פעולות, ומטא-דאטה readOnlyHint:false.
 // כלי מחיקה וכלי שליחת הודעות מסומנים destructiveHint:true.
 import { z } from 'zod'
 import {
   db, nn, lc, fmt, heDayName, isDate, STATUS_LABEL, STATUS_VALUES, SLOTS, VENUES,
-  boardOf, cellKeyOf, text, err, dry, logActivity,
+  boardOf, cellKeyOf, scoped, withScope, BOARD_IDS, text, err, dry, logActivity,
   findCalendarEvent, findProductionEvent, describeEvent, ambiguous, notFound, APP_URL,
 } from './common'
 
@@ -246,13 +246,13 @@ export function registerWriteTools(server) {
   // =========================================================
   // ארונות (יפן / איה / נאפה)
   // =========================================================
-  const boardSel = { board: z.enum(['japan', 'aya', 'napa']).describe('japan = יפן, aya = איה, napa = נאפה') }
-  async function touchCell(sb, b, cell) { await sb.from(b.cellsTable).upsert({ cell, updated_at: new Date().toISOString() }, { onConflict: 'cell' }) }
+  const boardSel = { board: z.enum(BOARD_IDS).describe('japan/aya/napa = ארונות; red-left/red-right/red-back = קירות המכולה האדומה; blue = המכולה הכחולה') }
+  async function touchCell(sb, b, cell) { await sb.from(b.cellsTable).upsert(withScope(b, { cell, updated_at: new Date().toISOString() }), { onConflict: b.scope ? `${b.scope.col},cell` : 'cell' }) }
   async function findRow(sb, b, { row_id, cell, match }) {
-    if (row_id) { const { data } = await sb.from(b.table).select('*').eq('id', row_id).maybeSingle(); return data ? { row: data } : { fail: notFound('שורה בארון') } }
+    if (row_id) { const { data } = await scoped(sb.from(b.table).select('*'), b).eq('id', row_id).maybeSingle(); return data ? { row: data } : { fail: notFound('שורה בלוח') } }
     if (!cell || !match) return { fail: err('צריך row_id, או cell + match.') }
     const key = cellKeyOf(b, cell); if (!key) return { fail: err(`אין תא "${cell}" בארון ${b.label}.`) }
-    const { data } = await sb.from(b.table).select('*').eq('cell', key).ilike('content', `%${nn(match)}%`)
+    const { data } = await scoped(sb.from(b.table).select('*'), b).eq('cell', key).ilike('content', `%${nn(match)}%`)
     const rows = data || []
     if (rows.length === 1) return { row: rows[0] }
     if (!rows.length) return { fail: err(`לא נמצאה שורה עם "${match}" בתא ${cell}.`) }
@@ -260,21 +260,21 @@ export function registerWriteTools(server) {
   }
 
   server.registerTool('create_board_row', {
-    title: 'הוספת פריט לתא בארון',
-    description: 'מוסיף שורת תוכן לתא בארון (יפן 1–9 / איה A–H / נאפה J–P או "מעל").',
+    title: 'הוספת פריט לתא בארון או במכולה',
+    description: 'מוסיף שורת תוכן לתא בארון (יפן 1–9 / איה A–H / נאפה J–P או "מעל") או בקיר מכולה (לפי שם התא, למשל "מדפים 1 · עליון").',
     inputSchema: z.object({ ...boardSel, cell: z.string().describe('תא כפי שמוצג'), content: z.string().min(1), dry_run: DRY }),
     annotations: W,
   }, async (a) => {
     const sb = db(); const b = boardOf(a.board)
     const key = cellKeyOf(b, a.cell); if (!key) return err(`אין תא "${a.cell}" בארון ${b.label}.`)
-    const { data: ex } = await sb.from(b.table).select('position').eq('cell', key)
+    const { data: ex } = await scoped(sb.from(b.table).select('position'), b).eq('cell', key)
     const pos = (ex || []).reduce((m, r) => Math.max(m, r.position || 0), 0) + 1
-    const what = `הוספה לארון ${b.label}, תא ${b.cells[key]}: "${nn(a.content)}"`
+    const what = `הוספה ל${b.label}, ${b.cells[key]}: "${nn(a.content)}"`
     if (dry_run_of(a)) return dry(what)
-    const { data, error } = await sb.from(b.table).insert({ cell: key, content: nn(a.content), position: pos }).select().single()
+    const { data, error } = await sb.from(b.table).insert(withScope(b, { cell: key, content: nn(a.content), position: pos })).select().single()
     if (error) return err(error.message)
     await touchCell(sb, b, key)
-    await logActivity(sb, { tool: 'create_board_row', action: 'create', entity_type: b.table, entity_id: data.id, summary: `נוסף "${nn(a.content)}" לארון ${b.label} תא ${b.cells[key]}`, details: data })
+    await logActivity(sb, { tool: 'create_board_row', action: 'create', entity_type: b.table, entity_id: data.id, summary: `נוסף "${nn(a.content)}" ל${b.label} ${b.cells[key]}`, details: data })
     return text(`✅ ${what} [${data.id}]`)
   })
 
@@ -286,7 +286,7 @@ export function registerWriteTools(server) {
   }, async (a) => {
     const sb = db(); const b = boardOf(a.board)
     const { row, fail } = await findRow(sb, b, a); if (fail) return fail
-    const what = `ארון ${b.label}, תא ${b.cells[row.cell]}: "${row.content}" → "${nn(a.new_content)}"`
+    const what = `${b.label}, ${b.cells[row.cell]}: "${row.content}" → "${nn(a.new_content)}"`
     if (dry_run_of(a)) return dry(what)
     const { error } = await sb.from(b.table).update({ content: nn(a.new_content) }).eq('id', row.id)
     if (error) return err(error.message)
@@ -298,21 +298,21 @@ export function registerWriteTools(server) {
   server.registerTool('move_board_row', {
     title: 'העברת פריט לתא אחר',
     description: 'מעביר שורה לתא אחר, באותו ארון או בארון אחר.',
-    inputSchema: z.object({ ...boardSel, row_id: z.string().optional(), cell: z.string().optional(), match: z.string().optional(), to_board: z.enum(['japan', 'aya', 'napa']).optional().describe('ארון יעד (ברירת מחדל: אותו ארון)'), to_cell: z.string().describe('תא יעד'), dry_run: DRY }),
+    inputSchema: z.object({ ...boardSel, row_id: z.string().optional(), cell: z.string().optional(), match: z.string().optional(), to_board: z.enum(BOARD_IDS).optional().describe('ארון יעד (ברירת מחדל: אותו ארון)'), to_cell: z.string().describe('תא יעד'), dry_run: DRY }),
     annotations: W,
   }, async (a) => {
     const sb = db(); const b = boardOf(a.board); const tb = boardOf(a.to_board || a.board)
     const { row, fail } = await findRow(sb, b, a); if (fail) return fail
     const toKey = cellKeyOf(tb, a.to_cell); if (!toKey) return err(`אין תא "${a.to_cell}" בארון ${tb.label}.`)
-    const what = `העברת "${row.content}" מארון ${b.label} תא ${b.cells[row.cell]} → ארון ${tb.label} תא ${tb.cells[toKey]}`
+    const what = `העברת "${row.content}" מ${b.label} ${b.cells[row.cell]} → ${tb.label} ${tb.cells[toKey]}`
     if (dry_run_of(a)) return dry(what)
-    const { data: ex } = await sb.from(tb.table).select('position').eq('cell', toKey)
+    const { data: ex } = await scoped(sb.from(tb.table).select('position'), tb).eq('cell', toKey)
     const pos = (ex || []).reduce((m, r) => Math.max(m, r.position || 0), 0) + 1
     let newId = row.id
     if (tb.id === b.id) {
       const { error } = await sb.from(b.table).update({ cell: toKey, position: pos }).eq('id', row.id); if (error) return err(error.message)
     } else {
-      const { data, error } = await sb.from(tb.table).insert({ cell: toKey, content: row.content, position: pos }).select().single(); if (error) return err(error.message)
+      const { data, error } = await sb.from(tb.table).insert(withScope(tb, { cell: toKey, content: row.content, position: pos })).select().single(); if (error) return err(error.message)
       const { error: de } = await sb.from(b.table).delete().eq('id', row.id); if (de) return err('הועתק ליעד אך המחיקה מהמקור נכשלה: ' + de.message)
       newId = data.id
     }
@@ -329,7 +329,7 @@ export function registerWriteTools(server) {
   }, async (a) => {
     const sb = db(); const b = boardOf(a.board)
     const { row, fail } = await findRow(sb, b, a); if (fail) return fail
-    const what = `מחיקת "${row.content}" מארון ${b.label} תא ${b.cells[row.cell]}`
+    const what = `מחיקת "${row.content}" מ${b.label} ${b.cells[row.cell]}`
     if (dry_run_of(a)) return dry(what)
     const { error } = await sb.from(b.table).delete().eq('id', row.id)
     if (error) return err(error.message)

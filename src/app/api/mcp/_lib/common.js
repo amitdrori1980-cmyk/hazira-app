@@ -1,4 +1,4 @@
-// HAZIRA-MCP-COMMON-V1
+// HAZIRA-MCP-COMMON-V2
 import { createClient } from '@supabase/supabase-js'
 
 export const APP_URL = 'https://hazira-app.vercel.app'
@@ -46,11 +46,26 @@ export const BOARDS = [
   { id: 'japan', label: 'יפן',  table: 'japan_rows', cellsTable: 'japan_cells', cells: { 1:'1',2:'2',3:'3',4:'4',5:'5',6:'6',7:'7',8:'8',9:'9' } },
   { id: 'aya',   label: 'איה',  table: 'aya_rows',   cellsTable: 'aya_cells',   cells: { 1:'A',2:'B',3:'C',4:'D',5:'E',6:'F',7:'G',8:'H' } },
   { id: 'napa',  label: 'נאפה', table: 'napa_rows',  cellsTable: 'napa_cells',  cells: { 1:'J',2:'K',3:'L',4:'M',5:'N',6:'O',7:'P',8:'מעל הנאפה' } },
+  // מכולות — כל הקירות בטבלה אחת, מסוננים לפי wall
+  { id: 'red-left',  label: 'מכולה אדומה · קיר שמאל', table: 'container_rows', cellsTable: 'container_cells', scope: { col: 'wall', val: 'red-left' },
+    cells: { 1:'אחרי המידוף', 2:'מדפים 1 · עליון', 3:'מדפים 1 · אמצע', 4:'מדפים 1 · רצפה', 5:'מדפים 2 · עליון', 6:'מדפים 2 · אמצע', 7:'מדפים 2 · רצפה', 8:'מדרגות (כניסה)', 9:'כניסה · רצפה' } },
+  { id: 'red-right', label: 'מכולה אדומה · קיר ימין', table: 'container_rows', cellsTable: 'container_cells', scope: { col: 'wall', val: 'red-right' },
+    cells: { 1:'כניסה', 2:'מדפים 1 · עליון', 3:'מדפים 1 · אמצע', 4:'מדפים 1 · רצפה', 5:'מדפים 2 · עליון', 6:'מדפים 2 · אמצע', 7:'מדפים 2 · רצפה', 8:'אחרי המידוף' } },
+  { id: 'red-back',  label: 'מכולה אדומה · קיר אחורי', table: 'container_rows', cellsTable: 'container_cells', scope: { col: 'wall', val: 'red-back' },
+    cells: { 1:'קיר אחורי' } },
+  { id: 'blue',      label: 'מכולה כחולה', table: 'container_rows', cellsTable: 'container_cells', scope: { col: 'wall', val: 'blue' },
+    cells: { 1:'ימין', 2:'באמצע, בסוף', 3:'שמאל' } },
 ]
+export const BOARD_IDS = BOARDS.map(b => b.id)
+// שאילתה מסוננת לפי scope (אם יש) — להפעיל אחרי .select()/.update()/.delete()
+export const scoped = (q, b) => (b.scope ? q.eq(b.scope.col, b.scope.val) : q)
+export const withScope = (b, obj) => (b.scope ? { ...obj, [b.scope.col]: b.scope.val } : obj)
 export const boardOf = id => BOARDS.find(b => b.id === id)
 export function cellKeyOf(board, cellLabel) {
   const want = nn(cellLabel).toUpperCase()
+  if (/^\d+$/.test(want) && board.cells[Number(want)] && board.scope) return Number(want) // במכולות מותר גם מספר תא
   const hit = Object.entries(board.cells).find(([, lbl]) => lbl.toUpperCase() === want || (want.startsWith('מעל') && lbl.startsWith('מעל')))
+    || Object.entries(board.cells).find(([, lbl]) => lc(lbl).includes(lc(cellLabel)))
   return hit ? Number(hit[0]) : null
 }
 

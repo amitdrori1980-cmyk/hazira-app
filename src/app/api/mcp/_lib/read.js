@@ -1,6 +1,6 @@
-// HAZIRA-MCP-READ-V2
+// HAZIRA-MCP-READ-V3
 import { z } from 'zod'
-import { db, nn, lc, todayIL, addDays, fmt, STATUS_LABEL, BOARDS, boardOf, cellKeyOf, text, APP_URL } from './common'
+import { db, nn, lc, todayIL, addDays, fmt, STATUS_LABEL, BOARDS, BOARD_IDS, boardOf, cellKeyOf, scoped, text, APP_URL } from './common'
 
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 
@@ -31,7 +31,7 @@ export function registerReadTools(server) {
 
   server.registerTool('search', {
     title: 'חיפוש כללי בהזירה',
-    description: 'חיפוש טקסט חופשי בכל הנתונים: אירועים, אנשי צוות, ציוד, אחסון, הארונות (יפן/איה/נאפה) ומשימות. טוב לשאלות "איפה X?" או "יש לנו Y?". מחזיר גם מזהים (id) לשימוש בכלי העדכון.',
+    description: 'חיפוש טקסט חופשי בכל הנתונים: אירועים, אנשי צוות, ציוד, אחסון, הארונות (יפן/איה/נאפה), המכולות (אדומה/כחולה) ומשימות. טוב לשאלות "איפה X?" או "יש לנו Y?". מחזיר גם מזהים (id) לשימוש בכלי העדכון.',
     inputSchema: z.object({ query: z.string().min(1).describe('מילה או ביטוי לחיפוש (עברית או אנגלית)') }),
     annotations: RO,
   }, async ({ query }) => {
@@ -46,15 +46,15 @@ export function registerReadTools(server) {
     ])
     const boardHits = []
     for (const b of BOARDS) {
-      const { data } = await sb.from(b.table).select('id,cell,content').ilike('content', like).limit(30)
-      ;(data || []).forEach(r => boardHits.push(`  • ${r.content} — ארון ${b.label}, תא ${b.cells[r.cell] || r.cell} [${r.id}]`))
+      const { data } = await scoped(sb.from(b.table).select('id,cell,content'), b).ilike('content', like).limit(30)
+      ;(data || []).forEach(r => boardHits.push(`  • ${r.content} — ${b.scope ? '' : 'ארון '}${b.label}, ${b.cells[r.cell] || r.cell} [${r.id}]`))
     }
     const out = []
     if (ev.data?.length) out.push('אירועים ביומן:\n' + ev.data.map(e => `  • ${e.title} — ${fmt(e.date)}${e.time ? ' ' + e.time : ''}${e.venue ? ' · ' + e.venue : ''} [${e.id}]`).join('\n'))
     if (crew.data?.length) out.push('אנשי צוות:\n' + crew.data.map(c => `  • ${c.full_name}${c.role ? ' — ' + c.role : ''}${c.dept ? ' (' + c.dept + ')' : ''}${c.phone ? ' · ' + c.phone : ''}`).join('\n'))
     if (eq.data?.length) out.push('ציוד:\n' + eq.data.map(e => `  • ${e.name}${e.units ? ' ×' + e.units : ''}${e.location ? ' — ' + e.location : ''}`).join('\n'))
     if (st.data?.length) out.push('אחסון:\n' + st.data.map(s => `  • ${s.name}${s.location ? ' — ' + s.location : ''}${s.notes ? ' (' + s.notes + ')' : ''}`).join('\n'))
-    if (boardHits.length) out.push('ארונות:\n' + boardHits.join('\n'))
+    if (boardHits.length) out.push('ארונות ומכולות:\n' + boardHits.join('\n'))
     if (tk.data?.length) out.push('משימות:\n' + tk.data.map(t => `  • ${t.done ? '✓ ' : ''}${t.title}${t.dept ? ' (' + t.dept + ')' : ''} [${t.id}]`).join('\n'))
     return text(out.length ? out.join('\n\n') : `לא נמצא כלום עבור "${query}".`)
   })
@@ -158,29 +158,29 @@ export function registerReadTools(server) {
   })
 
   server.registerTool('board_cell', {
-    title: 'תוכן תא בארון',
-    description: 'מה נמצא בתא מסוים באחד הארונות: יפן (1–9), איה (A–H), נאפה (J–P או "מעל"). בלי תא — מחזיר את כל הארון. מחזיר מזהה לכל שורה לשימוש בכלי העדכון.',
+    title: 'תוכן תא בארון או במכולה',
+    description: 'מה נמצא בתא מסוים: ארונות יפן (1–9), איה (A–H), נאפה (J–P או "מעל"); מכולה אדומה — red-left (קיר שמאל), red-right (קיר ימין), red-back (קיר אחורי); מכולה כחולה — blue. בלי תא — מחזיר את כל הלוח. מחזיר מזהה לכל שורה לשימוש בכלי העדכון.',
     inputSchema: z.object({
-      board: z.enum(['japan', 'aya', 'napa']).describe('japan = יפן, aya = איה, napa = נאפה'),
-      cell: z.string().optional().describe('מזהה התא כפי שמוצג: 1–9, A–H, J–P, או "מעל"'),
+      board: z.enum(BOARD_IDS).describe('japan/aya/napa = ארונות; red-left/red-right/red-back = קירות המכולה האדומה; blue = המכולה הכחולה'),
+      cell: z.string().optional().describe('תא: בארונות 1–9 / A–H / J–P / "מעל"; במכולות שם התא (למשל "מדפים 1 · עליון", "כניסה") או מספרו'),
     }),
     annotations: RO,
   }, async ({ board, cell }) => {
     const sb = db()
     const b = boardOf(board)
-    let q = sb.from(b.table).select('id,cell,content,position').order('cell').order('position')
+    let q = scoped(sb.from(b.table).select('id,cell,content,position'), b).order('cell').order('position')
     if (cell) {
       const key = cellKeyOf(b, cell)
-      if (!key) return text(`אין תא "${cell}" בארון ${b.label}.`)
+      if (!key) return text(`אין תא "${cell}" ב${b.label}. תאים: ${Object.values(b.cells).join(' / ')}`)
       q = q.eq('cell', key)
     }
     const { data, error } = await q
     if (error) return text('שגיאה: ' + error.message)
-    if (!data?.length) return text(`ארון ${b.label}${cell ? ' תא ' + cell : ''}: ריק.`)
+    if (!data?.length) return text(`${b.label}${cell ? ' — ' + cell : ''}: ריק.`)
     const byCell = {}
     data.forEach(r => { if (nn(r.content)) (byCell[r.cell] ||= []).push(r) })
-    const out = Object.keys(byCell).sort((a, c) => a - c).map(k => `תא ${b.cells[k] || k}:\n` + byCell[k].map(r => `  • ${nn(r.content)} [${r.id}]`).join('\n'))
-    return text(`ארון ${b.label}\n\n` + out.join('\n\n'))
+    const out = Object.keys(byCell).sort((a, c) => a - c).map(k => `${b.scope ? '' : 'תא '}${b.cells[k] || k}:\n` + byCell[k].map(r => `  • ${nn(r.content)} [${r.id}]`).join('\n'))
+    return text(`${b.scope ? '' : 'ארון '}${b.label}\n\n` + out.join('\n\n'))
   })
 
   server.registerTool('list_tasks', {
