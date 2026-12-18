@@ -47,6 +47,7 @@ export default function OperationsPage() {
   const [opsMonthsOpen, setOpsMonthsOpen] = useState({})
   const toggleOpsMonth = k => setOpsMonthsOpen(p => ({ ...p, [k]: !p[k] }))
   const [confirmPast, setConfirmPast] = useState(false)
+  const [opsMsg, setOpsMsg] = useState('')
   const todayStr = () => new Date().toLocaleDateString('en-CA')
   const pastBoardRows = () => boardRows.filter(r => r.date && r.date < todayStr())
   // מחיקה רכה של כל כרטיסי העבר בטאב אילוצים (ניתן לשחזר ב-DB)
@@ -705,7 +706,7 @@ export default function OperationsPage() {
     const byDate = {}
     boardRows.filter(r => r.date).forEach(r => (byDate[r.date] ||= []).push(r))
     const dups = Object.values(byDate).filter(g => g.length > 1)
-    if (!dups.length) { alert('אין כרטיסים כפולים באותו תאריך'); return }
+    if (!dups.length) { setOpsMsg('אין כרטיסים כפולים באותו תאריך'); return }
     let merged = 0
     for (const g of dups) {
       g.sort((a, b) => (hhmm(a.time) || '99').localeCompare(hhmm(b.time) || '99'))
@@ -722,7 +723,7 @@ export default function OperationsPage() {
       setBoardRows(prev => prev.filter(r => !gone.has(r.id)).map(r => r.id === keep.id ? { ...r, event_name: name, time } : r))
       merged += rest.length
     }
-    alert(`אוחדו ${merged} כרטיסים לתוך ${dups.length} תאריכים`)
+    setOpsMsg(`אוחדו ${merged} כרטיסים לתוך ${dups.length} תאריכים`)
   }
 
   async function addBoardRow({ event_id = null, event_name, date = null, time = '' }) {
@@ -904,6 +905,7 @@ export default function OperationsPage() {
         <div>
           {isManager && (
             <div className="mb-4">
+              {opsMsg && <div className="text-[12px] text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 mb-2 text-right">{opsMsg}</div>}
               {!boardAddFor ? (
                 <div className="flex items-center gap-2 flex-row-reverse">
                   <button onClick={() => setBoardAddFor(true)}
