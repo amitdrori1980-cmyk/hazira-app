@@ -43,7 +43,7 @@ export default function OperationsPage() {
   const [boardSlots, setBoardSlots] = useState([])
   const [showEvents, setShowEvents] = useState([])
   const [boardAddFor, setBoardAddFor] = useState(false)
-  // HAZIRA-OPS-MONTHS-V2: כיווץ לפי חודשים בטאב אילוצים (כמו בהפקה טכנית) — הכל מכווץ כברירת מחדל
+  // HAZIRA-OPS-MONTHS-V3: כיווץ לפי חודשים בטאב אילוצים (כמו בהפקה טכנית) — הכל מכווץ כברירת מחדל
   const [opsMonthsOpen, setOpsMonthsOpen] = useState({})
   const toggleOpsMonth = k => setOpsMonthsOpen(p => ({ ...p, [k]: !p[k] }))
   const [confirmPast, setConfirmPast] = useState(false)
@@ -741,7 +741,7 @@ export default function OperationsPage() {
       return
     }
     const { data, error } = await supabase.from('operations_board_rows').insert({
-      event_id, event_name, date, time, bar_open_time: '', created_by: user?.id
+      event_id, event_name, date, time: hhmm(time), bar_open_time: '', created_by: user?.id
     }).select().single()
     if (error) { alert('שגיאה: ' + error.message); return }
     if (data) { setBoardRows(prev => [...prev, data]); await autoFillRowSlots(data.id) }
@@ -955,7 +955,7 @@ export default function OperationsPage() {
                           <div className="text-[13px] text-gray-800 truncate">{ev.title}</div>
                           <div className="text-[11px] text-gray-400">{fmtDate(ev.date)}</div>
                         </div>
-                        <button onClick={() => addBoardRow({ event_id: ev.id, event_name: ev.title, date: ev.date, time: ev.time || '' })}
+                        <button onClick={() => addBoardRow({ event_id: ev.id, event_name: ev.title, date: ev.date, time: hhmm(ev.time) })}
                           className="text-[12px] bg-[#E0197D] text-white px-3 py-1.5 rounded-lg flex-shrink-0 hover:bg-[#A0106A]">הוסף</button>
                       </div>
                     ))}
@@ -994,9 +994,9 @@ export default function OperationsPage() {
                       <div className="text-[12px] text-gray-500 flex gap-2 justify-end items-center flex-wrap mt-0.5">
                         {row.date && <span className="whitespace-nowrap">{fmtDate(row.date)}</span>}
                         {isManager ? (
-                          <input value={row.time || ''} onChange={e => updateBoardRow(row.id, 'time', e.target.value)} placeholder="שעה" dir="rtl"
+                          <input value={hhmm(row.time)} onChange={e => updateBoardRow(row.id, 'time', e.target.value)} placeholder="שעה" dir="rtl"
                             className="w-12 text-center bg-gray-50 rounded outline-none focus:bg-gray-100 text-[12px]"/>
-                        ) : (row.time && <span className="whitespace-nowrap">{row.time}</span>)}
+                        ) : (row.time && <span className="whitespace-nowrap">{hhmm(row.time)}</span>)}
                       </div>
                       {isManager && (
                         <div className="flex flex-col gap-1.5 mt-1.5 items-start">
