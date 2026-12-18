@@ -43,6 +43,22 @@ export default function OperationsPage() {
   const [boardSlots, setBoardSlots] = useState([])
   const [showEvents, setShowEvents] = useState([])
   const [boardAddFor, setBoardAddFor] = useState(false)
+  // HAZIRA-OPS-MONTHS-V1: כיווץ לפי חודשים בטאב אילוצים (כמו בהפקה טכנית) — הכל מכווץ כברירת מחדל
+  const [opsMonthsOpen, setOpsMonthsOpen] = useState({})
+  const toggleOpsMonth = k => setOpsMonthsOpen(p => ({ ...p, [k]: !p[k] }))
+  const [confirmPast, setConfirmPast] = useState(false)
+  const todayStr = () => new Date().toLocaleDateString('en-CA')
+  const pastBoardRows = () => boardRows.filter(r => r.date && r.date < todayStr())
+  // מחיקה רכה של כל כרטיסי העבר בטאב אילוצים (ניתן לשחזר ב-DB)
+  async function deletePastBoardRows() {
+    const past = pastBoardRows()
+    if (!past.length) { setConfirmPast(false); return }
+    const { error } = await supabase.from('operations_board_rows').update({ deleted_at: new Date().toISOString() }).in('id', past.map(r => r.id))
+    if (error) { alert('שגיאה במחיקה: ' + error.message); return }
+    const ids = new Set(past.map(r => r.id))
+    setBoardRows(prev => prev.filter(r => !ids.has(r.id)))
+    setConfirmPast(false)
+  }
   const [boardImportSearch, setBoardImportSearch] = useState('')
   const [boardManual, setBoardManual] = useState({ event_name: '', date: '' })
   const [boardRange, setBoardRange] = useState({ from: '', to: '' })
@@ -831,6 +847,19 @@ export default function OperationsPage() {
                       <i className="ti ti-users" style={{fontSize:14}}/> מלא צוות
                     </button>
                   )}
+                  {pastBoardRows().length > 0 && (
+                    confirmPast ? (
+                      <span className="flex items-center gap-1 text-[12px]">
+                        <button onClick={deletePastBoardRows} className="px-3 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700">מחק {pastBoardRows().length} כרטיסי עבר</button>
+                        <button onClick={() => setConfirmPast(false)} className="px-3 py-2 rounded-lg border border-gray-200 text-gray-500">ביטול</button>
+                      </span>
+                    ) : (
+                      <button onClick={() => setConfirmPast(true)}
+                        className="text-[13px] px-4 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 flex items-center gap-1">
+                        <i className="ti ti-trash" style={{fontSize:14}}/> נקה עבר ({pastBoardRows().length})
+                      </button>
+                    )
+                  )}
                 </div>
               ) : (
                 <div className="bg-white border border-gray-100 rounded-xl p-4 max-w-lg">
@@ -879,7 +908,7 @@ export default function OperationsPage() {
           {(() => {
             const rows = isManager ? boardRows : boardRows.filter(r => r.sent_to_crew && boardSlots.some(s => s.row_id === r.id && s.member_id === myMember?.id))
             if (rows.length === 0) return <div className="text-center text-[13px] text-gray-400 py-8">{isManager ? 'אין שורות — לחץ "ייבא מהיומן"' : 'אין שיבוצים עבורך'}</div>
-            return rows.map(row => (
+            const renderRow = row => (
               <div key={row.id} className="bg-white border border-black/20 rounded-xl overflow-x-auto mb-3">
                 <div className="flex flex-col md:flex-row md:items-stretch w-full md:w-max md:min-w-full text-[12px]">
                   <div className="md:sticky md:right-0 z-10 bg-white px-4 py-2.5 border-b-2 md:border-b-0 md:border-l-2 border-gray-200 w-full md:w-auto md:min-w-[250px] flex items-center justify-between gap-2">
@@ -962,7 +991,34 @@ export default function OperationsPage() {
                   </div>
                 </div>
               </div>
-            ))
+            )
+            // קיבוץ לפי חודש (ממוין לפי תאריך; ללא תאריך — בסוף)
+            const HE = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
+            const sorted = rows.slice().sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99') || (a.time || '').localeCompare(b.time || ''))
+            const groups = []
+            sorted.forEach(r => {
+              const k = r.date ? r.date.slice(0, 7) : 'none'
+              let g = groups.find(x => x.key === k)
+              if (!g) { g = { key: k, label: r.date ? `${HE[+r.date.slice(5, 7) - 1]} ${r.date.slice(0, 4)}` : 'ללא תאריך', rows: [] }; groups.push(g) }
+              g.rows.push(r)
+            })
+            return groups.map(g => {
+              const open = !!opsMonthsOpen[g.key]
+              const sent = g.rows.filter(r => r.sent_to_crew).length
+              return (
+                <div key={g.key} className="mb-3">
+                  <button onClick={() => toggleOpsMonth(g.key)}
+                    className="w-full flex items-center justify-between flex-row-reverse bg-gray-50 border border-gray-200 rounded-xl px-4 py-2.5 hover:bg-gray-100 transition-colors">
+                    <div className="flex items-center gap-2 flex-row-reverse">
+                      <i className={`ti ${open ? 'ti-chevron-down' : 'ti-chevron-left'} text-gray-500`} style={{fontSize:16}}/>
+                      <span className="text-[14px] font-semibold text-gray-800">{g.label}</span>
+                    </div>
+                    <span className="text-[11px] text-gray-500">{g.rows.length} מופעים{isManager ? ` · ${sent} נשלחו לצוות` : ''}</span>
+                  </button>
+                  {open && <div className="mt-2">{g.rows.map(renderRow)}</div>}
+                </div>
+              )
+            })
           })()}
 
           {colorMenu && (
