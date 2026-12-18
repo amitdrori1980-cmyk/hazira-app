@@ -1,6 +1,8 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+// HAZIRA-MARKETING-FASTLOAD-V1
 
 const TABS = [
   { id: 'dashboard', label: 'דשבורד', icon: 'ti-layout-dashboard' },
@@ -152,33 +154,20 @@ function MarketingTasks() {
 
   async function load() {
     setLoading(true)
-    const { data: { user } } = await supabase.auth.getUser()
-    let name = user ? (user.email || '') : ''
-    if (user) {
-      const { data: p } = await supabase.from('profiles').select('full_name').eq('id', user.id).single()
-      name = (p && p.full_name) || user.email || ''
-    }
-    setMe(name)
+    const [user, p, { data: ts }, { data: cs }] = await Promise.all([
+      getSessionUser(), getProfile(),
+      supabase.from('marketing_tasks').select('*').order('created_at', { ascending: true }),
+      supabase.from('marketing_task_comments').select('*').order('created_at', { ascending: true }),
+    ])
+    setMe((p && p.full_name) || (user && user.email) || '')
     setMyId(user ? user.id : '')
-    const { data: ts } = await supabase.from('marketing_tasks').select('*').order('created_at', { ascending: true })
-    const list = ts || []
-    setTasks(list)
-    const ids = list.map(t => t.id)
-    if (ids.length > 0) {
-      const { data: cs } = await supabase
-        .from('marketing_task_comments')
-        .select('*')
-        .in('task_id', ids)
-        .order('created_at', { ascending: true })
-      const grouped = {}
-      ;(cs || []).forEach(c => {
-        if (!grouped[c.task_id]) grouped[c.task_id] = []
-        grouped[c.task_id].push(c)
-      })
-      setComments(grouped)
-    } else {
-      setComments({})
-    }
+    setTasks(ts || [])
+    const grouped = {}
+    ;(cs || []).forEach(c => {
+      if (!grouped[c.task_id]) grouped[c.task_id] = []
+      grouped[c.task_id].push(c)
+    })
+    setComments(grouped)
     setLoading(false)
   }
 
@@ -728,7 +717,7 @@ function Dashboard() {
 
   async function markDone(ev) {
     setBusy(ev.id)
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const { error } = await supabase.from('monitor_swaps').insert({ event_id: String(ev.id), done_by: user?.id || null })
     setBusy(null)
     if (error) { alert('שגיאה בשמירה: ' + error.message); return }

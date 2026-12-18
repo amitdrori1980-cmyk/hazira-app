@@ -2,6 +2,9 @@
 import { useEffect, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+import { getCached, setCached } from '@/lib/pageCache'
+// HAZIRA-OPS-FASTLOAD-V1
 import TeamCoordMode from './team-coord-mode'
 
 export default function OperationsPage() {
@@ -77,43 +80,45 @@ export default function OperationsPage() {
     }
   }, [])
 
-  async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    const { data: p } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
-    setIsManager(p?.is_manager || false)
-
-    const { data: crewData } = await supabase
-      .from('operations_crew')
-      .select('*')
-      .eq('active', true)
-      .order('full_name')
-    setCrew(crewData || [])
-
-    const me = (crewData || []).find(c => c.user_id === user.id)
-    setMyMember(me || null)
-
-    const { data: evData } = await supabase
-      .from('events')
-      .select('id, title, date')
-      .order('date')
-    setEvents(evData || [])
-
-    await loadInquiries(user.id, p?.is_manager, me)
-    const { data: shiftData } = await supabase.from('operations_shifts').select('*').order('event_date')
-    const { data: summaryData } = await supabase.from('operations_summaries').select('*, items:operations_summary_items(*)').order('created_at', { ascending: false })
-    setSummaries(summaryData || [])
-    setShifts(shiftData || [])
-    const { data: brows } = await supabase.from('operations_board_rows').select('*').is('deleted_at', null).order('date')
-    const { data: bslots } = await supabase.from('operations_board_slots').select('*').order('position')
-    const { data: showEv } = await supabase.from('events').select('id,title,date,time,type').eq('type', 'show').order('date')
-    setBoardRows(brows || [])
-    setBoardSlots(bslots || [])
-    setShowEvents(showEv || [])
-    const { data: sn } = await supabase.from('operations_shift_event_notes').select('*')
-    const snMap = {}; const pubMap = {}; (sn || []).forEach(r => { snMap[r.event_key] = r.notes; pubMap[r.event_key] = !!r.published })
+  function applyLoaded(d) {
+    setIsManager(d.isMan)
+    setCrew(d.crewData || [])
+    setMyMember(d.me || null)
+    setEvents(d.evData || [])
+    setInquiries(d.inq || [])
+    setSummaries(d.summaryData || [])
+    setShifts(d.shiftData || [])
+    setBoardRows(d.brows || [])
+    setBoardSlots(d.bslots || [])
+    setShowEvents(d.showEv || [])
+    const snMap = {}; const pubMap = {}; (d.sn || []).forEach(r => { snMap[r.event_key] = r.notes; pubMap[r.event_key] = !!r.published })
     setShiftNotes(snMap)
     setShiftPub(pubMap)
     setLoading(false)
+  }
+  async function load() {
+    const cached = getCached('operations:all')
+    if (cached) applyLoaded(cached)
+    // גל 1: זהות + צוות (נדרש כדי לדעת אילו פניות להציג); גל 2: כל השאר במקביל
+    const [user, prof, { data: crewData }] = await Promise.all([
+      getSessionUser(), getProfile(),
+      supabase.from('operations_crew').select('*').eq('active', true).order('full_name'),
+    ])
+    const isMan = prof?.is_manager || false
+    const me = (crewData || []).find(c => c.user_id === user?.id) || null
+    let inqQ = supabase.from('operations_inquiries').select('*, member:to_member_id(full_name, role)').order('created_at', { ascending: false })
+    if (!isMan && me) inqQ = inqQ.eq('to_member_id', me.id)
+    const [{ data: evData }, { data: inq }, { data: shiftData }, { data: summaryData }, { data: brows }, { data: bslots }, { data: showEv }, { data: sn }] = await Promise.all([
+      supabase.from('events').select('id, title, date').order('date'),
+      inqQ,
+      supabase.from('operations_shifts').select('*').order('event_date'),
+      supabase.from('operations_summaries').select('*, items:operations_summary_items(*)').order('created_at', { ascending: false }),
+      supabase.from('operations_board_rows').select('*').is('deleted_at', null).order('date'),
+      supabase.from('operations_board_slots').select('*').order('position'),
+      supabase.from('events').select('id,title,date,time,type').eq('type', 'show').order('date'),
+      supabase.from('operations_shift_event_notes').select('*'),
+    ])
+    applyLoaded(setCached('operations:all', { isMan, crewData, me, evData, inq, shiftData, summaryData, brows, bslots, showEv, sn }))
   }
 
   async function loadInquiries(uid, isMan, me) {
@@ -537,7 +542,7 @@ export default function OperationsPage() {
   async function saveSummary() {
     if (!summary.event_id) return
     setSavingSummary(true)
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const { data: s } = await supabase.from('operations_summaries').insert({
       event_id: summary.event_id,
       event_title: summary.event_title,
@@ -602,7 +607,7 @@ export default function OperationsPage() {
     }
     setSending(false)
     setSent(true)
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const { data: p } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
     await loadInquiries(user.id, p?.is_manager, myMember)
     setTimeout(() => setSent(false), 3000)
@@ -666,7 +671,7 @@ export default function OperationsPage() {
   }
 
   async function addBoardRow({ event_id = null, event_name, date = null, time = '' }) {
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const { data, error } = await supabase.from('operations_board_rows').insert({
       event_id, event_name, date, time, bar_open_time: '', created_by: user?.id
     }).select().single()
@@ -683,7 +688,7 @@ export default function OperationsPage() {
     const existingIds = new Set(boardRows.map(r => r.event_id).filter(Boolean))
     const toAdd = showEvents.filter(ev => ev.date && ev.date >= lo && ev.date <= hi && !existingIds.has(ev.id))
     if (toAdd.length === 0) { alert('אין מופעים חדשים בטווח'); return }
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const rows = toAdd.map(ev => ({ event_id: ev.id, event_name: ev.title, date: ev.date, time: ev.time || '', bar_open_time: '', created_by: user?.id }))
     const { data, error } = await supabase.from('operations_board_rows').insert(rows).select()
     if (error) { alert('שגיאה: ' + error.message); return }

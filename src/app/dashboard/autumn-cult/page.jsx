@@ -2,6 +2,7 @@
 // HAZIRA-CULT-MULTINOTES-V47
 import { useEffect, useState, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
 
 const DEV_ID = '1ad454b6-4087-49c8-86c6-3b6582dc1327'
 const HE_DAYS = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש']
@@ -169,40 +170,27 @@ export default function CultPage() {
 
   async function init() {
     try {
-      const res = await supabase.auth.getUser().catch(() => null)
-      const user = res?.data?.user
+      // HAZIRA-CULT-FASTLOAD-V48: זהות מהמטמון, בדיקת הרשאה + כל הנתונים במקביל (לא בטור)
+      const user = await getSessionUser().catch(() => null)
       if (!user) { setAllowed(false); setChecking(false); return }
-      // הרשאה: מנהל, או בעל הרשאת autumn-cult (view/edit)
-      let ok = false
-      try {
-        const { data: me } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
-        ok = !!me?.is_manager
-        if (!ok) {
-          const { data: acc } = await supabase.from('user_area_access').select('level').eq('user_id', user.id).eq('area', 'autumn-cult').maybeSingle()
-          ok = !!acc && (acc.level === 'view' || acc.level === 'edit')
-        }
-      } catch (e) { ok = false }
+      const [me, accRes, cfgRes, prodRes, catRes, subRes, itemRes] = await Promise.all([
+        getProfile().catch(() => null),
+        supabase.from('user_area_access').select('level').eq('user_id', user.id).eq('area', 'autumn-cult').maybeSingle(),
+        supabase.from('cult_config').select('*').eq('id', 1).maybeSingle(),
+        supabase.from('cult_productions').select('*').order('sort_order'),
+        supabase.from('equipment_categories').select('*').order('sort_order'),
+        supabase.from('equipment_subcategories').select('*').order('sort_order'),
+        supabase.from('equipment_items').select('*').order('name'),
+      ])
+      const acc = accRes?.data
+      const ok = !!me?.is_manager || (!!acc && (acc.level === 'view' || acc.level === 'edit'))
       if (!ok) { setAllowed(false); setChecking(false); return }
       setAllowed(true)
-      let cfg = null
-      try {
-        const r = await supabase.from('cult_config').select('*').eq('id', 1).maybeSingle()
-        cfg = r.data
-        if (!cfg) { const up = await supabase.from('cult_config').upsert({ id: 1 }).select().single(); cfg = up.data }
-      } catch (e) {}
+      let cfg = cfgRes?.data || null
+      if (!cfg) { try { const up = await supabase.from('cult_config').upsert({ id: 1 }).select().single(); cfg = up.data } catch (e) {} }
       setConfig(cfg || { id: 1, title: 'פולחן הסתיו 2026', venues: [], day_notes: {}, date_from: null, date_to: null })
-      try {
-        const { data: p } = await supabase.from('cult_productions').select('*').order('sort_order')
-        setProds(p || [])
-      } catch (e) { setProds([]) }
-      try {
-        const [{ data: cats }, { data: subs }, { data: items }] = await Promise.all([
-          supabase.from('equipment_categories').select('*').order('sort_order'),
-          supabase.from('equipment_subcategories').select('*').order('sort_order'),
-          supabase.from('equipment_items').select('*').order('name'),
-        ])
-        setCategories(cats || []); setSubcats(subs || []); setAllItems(items || [])
-      } catch (e) {}
+      setProds(prodRes?.data || [])
+      setCategories(catRes?.data || []); setSubcats(subRes?.data || []); setAllItems(itemRes?.data || [])
     } catch (e) {
       setAllowed(false)
     } finally {

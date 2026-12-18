@@ -3,6 +3,8 @@ import { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+// HAZIRA-CONSTRAINTS-FASTLOAD-V1
 
 const HE_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
 const HE_DAYS   = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳']
@@ -71,8 +73,8 @@ export default function ConstraintsPage() {
   useEffect(() => { load() }, [])
 
   async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    const [{ data: c }, { data: e }, { data: profs }, { data: cm }, { data: ops }, { data: pe }] = await Promise.all([
+    const [user, { data: c }, { data: e }, { data: profs }, { data: cm }, { data: ops }, { data: pe }] = await Promise.all([
+      getSessionUser(),
       supabase.from('crew_constraints').select('*').order('date'),
       supabase.from('events').select('id,title,date,time,type,venue').order('date'),
       supabase.from('profiles').select('id,full_name,dept,is_manager').order('full_name'),

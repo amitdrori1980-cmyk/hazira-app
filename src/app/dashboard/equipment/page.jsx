@@ -1,6 +1,9 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+import { getCached, setCached } from '@/lib/pageCache'
+// HAZIRA-EQUIP-FASTLOAD-V1
 
 export default function EquipmentPage() {
   const [categories, setCategories] = useState([])
@@ -24,14 +27,15 @@ export default function EquipmentPage() {
   useEffect(() => { load() }, [])
 
   async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    const { data: p } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
-    setIsManager(p?.is_manager || false)
-
-    const { data: cats } = await supabase
-      .from('equipment_categories')
-      .select('*')
-      .order('sort_order')
+    const cached = getCached('equipment:cats')
+    if (cached) { setIsManager(cached.isMan); setCategories(cached.cats); setLoading(false) }
+    const [p, { data: cats }] = await Promise.all([
+      getProfile(),
+      supabase.from('equipment_categories').select('*').order('sort_order'),
+    ])
+    const isMan = p?.is_manager || false
+    setCached('equipment:cats', { isMan, cats: cats || [] })
+    setIsManager(isMan)
     setCategories(cats || [])
     setLoading(false)
   }

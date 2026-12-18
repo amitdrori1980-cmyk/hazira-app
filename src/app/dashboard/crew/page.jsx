@@ -1,6 +1,9 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+import { getCached, setCached } from '@/lib/pageCache'
+// HAZIRA-CREW-FASTLOAD-V1
 
 export default function CrewPage() {
   const [crew, setCrew] = useState([])
@@ -16,15 +19,18 @@ export default function CrewPage() {
   useEffect(() => { load() }, [])
 
   async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    const { data: p } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
-    setIsManager(p?.is_manager || false)
-    const [{ data: c }, { data: d }] = await Promise.all([
+    const cached = getCached('crew:all')
+    if (cached) { setIsManager(cached.isMan); setCrew(cached.c); setDepts(cached.depts); setLoading(false) }
+    const [p, { data: c }, { data: d }] = await Promise.all([
+      getProfile(),
       supabase.from('crew_members').select('*').eq('active', true).order('full_name'),
       supabase.from('departments').select('name').order('name'),
     ])
+    const isMan = p?.is_manager || false, depts = (d || []).map(d => d.name)
+    setCached('crew:all', { isMan, c: c || [], depts })
+    setIsManager(isMan)
     setCrew(c || [])
-    setDepts((d || []).map(d => d.name))
+    setDepts(depts)
     setLoading(false)
   }
 

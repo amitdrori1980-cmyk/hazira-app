@@ -1,6 +1,8 @@
 'use client'
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+// HAZIRA-MESSAGES-FASTLOAD-V1
 // HAZIRA-MSG-PUSH-V1
 // HAZIRA-MSG-TEAM-V3
 // HAZIRA-MSG-SCHED-V1
@@ -54,8 +56,7 @@ export default function MessagesPage() {
   }, [])
 
   async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    const { data: p } = await supabase.from('profiles').select('*').eq('id', user.id).single()
+    const [user, p] = await Promise.all([getSessionUser(), getProfile()])
     setProfile({ ...p, uid: user.id })
 
     // שחרור הודעות מתוזמנות שהגיע זמנן
@@ -212,7 +213,7 @@ export default function MessagesPage() {
   }
 
   async function confirmDateCheck(msg) {
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const member = crew.find(c => c.user_id === user.id)
     const crewName = member?.full_name || profile?.full_name || ''
     const { error } = await supabase.from('crew_constraints').insert({
@@ -229,7 +230,7 @@ export default function MessagesPage() {
   }
 
   async function declineDateCheck(msg) {
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getSessionUser()
     const member = crew.find(c => c.user_id === user.id)
     const crewName = member?.full_name || profile?.full_name || ''
     const newData = { ...(msg.event_data || {}), response: 'declined', responder: crewName, responded_at: new Date().toISOString() }
