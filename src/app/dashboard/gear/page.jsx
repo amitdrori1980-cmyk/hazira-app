@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase'
 import EquipmentContent from '../equipment/EquipmentContent'
 import StorageContent from '../storage/StorageContent'
 import { getCached, setCached } from '@/lib/pageCache'
-// HAZIRA-GEAR-CONTAINERS-V7
+// HAZIRA-GEAR-INLINE-V8
 import { LAYOUTS, BOARDS, WALL_LAYOUTS, WALL_BOARDS, CONTAINERS } from './layouts'
 
 export default function GearPage() {
@@ -188,17 +188,35 @@ function BoardContent({ label, rowsTable, cellsTable, layout, initialCell = null
     )
   }
 
-  // ---- Grid view: tiles placed by the physical cabinet layout (left-to-right) ----
+  // ---- Grid view: tiles placed by the physical layout ----
+  // layout.inline = הכל בשכבה אחת: כותרת התא למעלה והפירוט מתחתיה (לחיצה פותחת עריכה)
+  const inline = !!layout.inline
   return (
-    <div className="grid gap-2 md:gap-3 max-w-3xl auto-rows-[6rem] md:auto-rows-[8rem]" dir={layout.dir || 'ltr'}
+    <div className={`grid gap-2 md:gap-3 max-w-3xl ${inline ? 'auto-rows-auto items-stretch' : 'auto-rows-[6rem] md:auto-rows-[8rem]'}`} dir={layout.dir || 'ltr'}
       style={{ gridTemplateColumns: layout.cols }}>
       {CELLS.map(c => {
-        const count = cellRows(c.key).length
+        const list = cellRows(c.key)
+        const count = list.length
+        const title = layout.tileLabelOnly ? c.label : `${label} ${c.label}`
+        if (inline) return (
+          <button key={c.key} onClick={() => setOpenCell(c.key)} dir="rtl"
+            style={{ gridColumn: c.colSpan ? `${c.col} / span ${c.colSpan}` : c.col, gridRow: c.rowSpan ? `${c.row} / span ${c.rowSpan}` : c.row }}
+            className="bg-white border-2 border-gray-200 rounded-2xl h-full min-h-[5rem] px-2.5 py-2 flex flex-col text-right hover:border-[#E0197D] hover:bg-gray-50 transition-colors">
+            <div className="text-[12px] md:text-[13px] font-semibold text-gray-800 leading-tight border-b border-gray-100 pb-1 mb-1.5">{title}</div>
+            {count === 0 && <div className="text-[11px] text-gray-300">ריק</div>}
+            <ul className="space-y-0.5">
+              {list.map(r => r.content?.trim() && (
+                <li key={r.id} className="text-[11px] md:text-[12px] text-gray-700 leading-snug break-words">{r.content}</li>
+              ))}
+            </ul>
+            {cellMeta[c.key] && <div className="text-[9px] text-gray-400 mt-auto pt-1.5">עודכן {fmtUpdated(cellMeta[c.key])}</div>}
+          </button>
+        )
         return (
           <button key={c.key} onClick={() => setOpenCell(c.key)} dir="rtl"
             style={{ gridColumn: c.colSpan ? `${c.col} / span ${c.colSpan}` : c.col, gridRow: c.rowSpan ? `${c.row} / span ${c.rowSpan}` : c.row }}
             className="bg-white border-2 border-gray-200 rounded-2xl h-full px-1 flex flex-col items-center justify-center text-center hover:border-[#E0197D] hover:bg-gray-50 transition-colors">
-            <div className="text-[13px] md:text-[16px] font-semibold text-gray-800 leading-tight">{layout.tileLabelOnly ? c.label : `${label} ${c.label}`}</div>
+            <div className="text-[13px] md:text-[16px] font-semibold text-gray-800 leading-tight">{title}</div>
             <div className="text-[10px] md:text-[11px] text-gray-400 mt-0.5 md:mt-1">{count} שורות</div>
             {cellMeta[c.key] && (
               <div className="text-[8px] md:text-[10px] text-gray-700 mt-0.5 md:mt-1 leading-tight break-words">תאריך עדכון: {fmtUpdated(cellMeta[c.key])}</div>
