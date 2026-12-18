@@ -8,6 +8,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { getCached, setCached } from '@/lib/pageCache'
+import { getSessionUser, getProfile } from '@/lib/session'
 
 const HE_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
 const HE_DAYS = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳']
@@ -211,45 +213,49 @@ export default function CalendarPage() {
     return { bg, text, dot }
   }
 
+  // HAZIRA-GCAL-FASTLOAD-V29: הצגה מיידית מהמטמון, ואז כל השאילתות במקביל (היו 11 בטור)
+  function applyLoaded(d) {
+    const p = d.p
+    setProfile(p)
+    setEvents(p?.is_manager ? (d.events || []) : (d.events || []).filter(e => e.type !== SKETCH_TYPE))
+    setVenues((d.vs||[]).map(v => v.name))
+    setEventTypes(d.ts || [])
+    setInqRows(d.pe || [])
+    setSavedGoogle(new Set((d.gl || []).map(r => r.source_id)))
+    setConstraints(d.cons || [])
+    setDayTasks(d.dtk || [])
+    const dlMap = {}; (d.dl || []).forEach(r => { if (!dlMap[r.date]) dlMap[r.date] = []; dlMap[r.date].push(r) }); setDayLinks(dlMap)
+    const dnMap = {}; (d.dn || []).forEach(r => { if (r.note != null) dnMap[r.date] = r.note }); setDayNotes(dnMap)
+    setSchedules(d.gs || [])
+    const opsSet = new Set((d.ops || []).map(o => o.user_id))
+    const merged = []; const seen = new Set()
+    ;(d.profs || []).forEach(p => { if (!p.full_name) return; if (opsSet.has(p.id)) return; if ((p.dept || '').trim() === 'תפעול') return; const k = p.full_name.trim(); if (seen.has(k)) return; seen.add(k); merged.push(p.full_name.trim()) })
+    ;(d.cm || []).forEach(m => { if (!m.full_name) return; const k = m.full_name.trim(); if (seen.has(k)) return; seen.add(k); merged.push(m.full_name.trim()) })
+    const firstCount = {}
+    merged.forEach(fn => { const f = fn.split(/\s+/)[0]; firstCount[f] = (firstCount[f] || 0) + 1 })
+    setCrewNames(merged.map(fn => conDisplayName(fn, firstCount)).sort((a, b) => a.localeCompare(b, 'he')))
+  }
   useEffect(() => {
     async function load() {
-      const { data: { user } } = await supabase.auth.getUser()
-      const { data: p } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-      setProfile(p)
-      const q = supabase.from('events').select('*').order('date')
-      // אירועי "סקיצה" גלויים למנהלים בלבד (מסונן במקור כדי שלא ידלוף לגוגל/ייצוא/ספירות)
-      const { data } = await q
-      setEvents(p?.is_manager ? (data || []) : (data || []).filter(e => e.type !== SKETCH_TYPE))
-      const { data: vs } = await supabase.from('venues').select('name').order('sort_order')
-      setVenues((vs||[]).map(v => v.name))
-      const { data: ts } = await supabase.from('event_types').select('*').order('sort_order')
-      setEventTypes(ts || [])
-      const { data: pe } = await supabase.from('production_events').select('event_name, date').is('deleted_at', null)
-      setInqRows(pe || [])
-      const { data: gl } = await supabase.from('google_calendar_links').select('source_id').eq('source_type', 'event')
-      setSavedGoogle(new Set((gl || []).map(r => r.source_id)))
-      await loadConstraints()
-      const { data: dtk } = await supabase.from('tasks').select('*').not('due_date', 'is', null)
-      setDayTasks(dtk || [])
-      const { data: dl } = await supabase.from('day_links').select('*')
-      const dlMap = {}; (dl || []).forEach(r => { if (!dlMap[r.date]) dlMap[r.date] = []; dlMap[r.date].push(r) }); setDayLinks(dlMap)
-      const { data: dn } = await supabase.from('calendar_day_notes').select('date, note')
-      const dnMap = {}; (dn || []).forEach(r => { if (r.note != null) dnMap[r.date] = r.note }); setDayNotes(dnMap)
-      const { data: gs } = await supabase.from('general_schedules').select('id,title,venue').order('title')
-      setSchedules(gs || [])
-      const [{ data: profs }, { data: cm }, { data: ops }] = await Promise.all([
+      const cached = getCached('calendar:all')
+      if (cached) applyLoaded(cached)
+      const [p, { data: events }, { data: vs }, { data: ts }, { data: pe }, { data: gl }, { data: cons }, { data: dtk }, { data: dl }, { data: dn }, { data: gs }, { data: profs }, { data: cm }, { data: ops }] = await Promise.all([
+        getProfile(),
+        supabase.from('events').select('*').order('date'),
+        supabase.from('venues').select('name').order('sort_order'),
+        supabase.from('event_types').select('*').order('sort_order'),
+        supabase.from('production_events').select('event_name, date').is('deleted_at', null),
+        supabase.from('google_calendar_links').select('source_id').eq('source_type', 'event'),
+        supabase.from('crew_constraints').select('*').order('date'),
+        supabase.from('tasks').select('*').not('due_date', 'is', null),
+        supabase.from('day_links').select('*'),
+        supabase.from('calendar_day_notes').select('date, note'),
+        supabase.from('general_schedules').select('id,title,venue').order('title'),
         supabase.from('profiles').select('id,full_name,dept').order('full_name'),
         supabase.from('crew_members').select('id,full_name').order('full_name'),
         supabase.from('user_area_access').select('user_id').eq('area', 'operations'),
       ])
-      const opsSet = new Set((ops || []).map(o => o.user_id))
-      const merged = []; const seen = new Set()
-      ;(profs || []).forEach(p => { if (!p.full_name) return; if (opsSet.has(p.id)) return; if ((p.dept || '').trim() === 'תפעול') return; const k = p.full_name.trim(); if (seen.has(k)) return; seen.add(k); merged.push(p.full_name.trim()) })
-      ;(cm || []).forEach(m => { if (!m.full_name) return; const k = m.full_name.trim(); if (seen.has(k)) return; seen.add(k); merged.push(m.full_name.trim()) })
-      const firstCount = {}
-      merged.forEach(fn => { const f = fn.split(/\s+/)[0]; firstCount[f] = (firstCount[f] || 0) + 1 })
-      const names = merged.map(fn => conDisplayName(fn, firstCount)).sort((a, b) => a.localeCompare(b, 'he'))
-      setCrewNames(names)
+      applyLoaded(setCached('calendar:all', { p, events, vs, ts, pe, gl, cons, dtk, dl, dn, gs, profs, cm, ops }))
       try {
         const { data: { session } } = await supabase.auth.getSession()
         if (session) {

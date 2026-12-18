@@ -3,7 +3,8 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import EquipmentContent from '../equipment/EquipmentContent'
 import StorageContent from '../storage/StorageContent'
-// HAZIRA-GEAR-BOARDSEARCH-V5
+import { getCached, setCached } from '@/lib/pageCache'
+// HAZIRA-GEAR-FASTLOAD-V6
 import { LAYOUTS, BOARDS } from './layouts'
 
 export default function GearPage() {
@@ -47,13 +48,17 @@ function BoardContent({ label, rowsTable, cellsTable, layout, initialCell = null
   useEffect(() => { load() }, [])
 
   async function load() {
-    setLoading(true)
-    const { data, error } = await supabase.from(rowsTable).select('*').order('position', { ascending: true })
+    const cached = getCached('board:' + rowsTable)
+    if (cached) { setRows(cached.rows); setCellMeta(cached.m); setLoading(false) } else setLoading(true)
+    const [{ data, error }, { data: meta }] = await Promise.all([
+      supabase.from(rowsTable).select('*').order('position', { ascending: true }),
+      supabase.from(cellsTable).select('*'),
+    ])
     if (error) alert('שגיאה בטעינה: ' + error.message)
-    setRows(data || [])
-    const { data: meta } = await supabase.from(cellsTable).select('*')
     const m = {}
     ;(meta || []).forEach(c => { m[c.cell] = c.updated_at })
+    setCached('board:' + rowsTable, { rows: data || [], m })
+    setRows(data || [])
     setCellMeta(m)
     setLoading(false)
   }

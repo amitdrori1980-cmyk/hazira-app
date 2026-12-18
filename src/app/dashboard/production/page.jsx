@@ -11,6 +11,9 @@ import { useEffect, useState, useRef, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import HaziraLogo from '@/components/HaziraLogo'
 import { supabase } from '@/lib/supabase'
+import { getCached, setCached } from '@/lib/pageCache'
+import { getSessionUser, getProfile } from '@/lib/session'
+// HAZIRA-PROD-FASTLOAD-V56
 import * as XLSX from 'xlsx-js-style'
 import ProjectPlansMode from './ProjectPlansMode'
 // HAZIRA-PROJPLANS-TAB-V34
@@ -166,33 +169,42 @@ function ProductionInquiries() {
     })()
   }, [loading, events, didAutoOpen])
 
-  async function load() {
-    const { data: evs } = await supabase.from('production_events').select('*')
+  // טעינה מהירה: הצגה מיידית מהמטמון (אם יש), ואז כל השאילתות במקביל במקום בטור
+  function applyLoaded({ evs, ts, gscheds, ppl }) {
     setEvents((evs || []).slice().sort((a, b) => (a.date || '9999-12-31').localeCompare(b.date || '9999-12-31')))
-    const { data: ts } = await supabase.from('event_types').select('*').order('sort_order')
     setEventTypes(ts || [])
-    const { data: gscheds } = await supabase.from('general_schedules').select('id,title,linked_event_id')
     setAllGenScheds(gscheds || [])
     if (ts && ts.length) setNewEvent(p => p.type ? p : { ...p, type: ts[0].value })
-    if (evs?.length) {
-      // טעינה במנות — .in() אחד על מאות אירועים יוצר URL ארוך מדי שנחתך ומחזיר ריק (הצוות "נעלם" בתצוגה)
-      const ids = evs.map(e => e.id)
-      const ppl = []
-      for (let i = 0; i < ids.length; i += 25) {
-        const { data: chunk, error: chunkErr } = await supabase.from('production_people').select('*').in('production_event_id', ids.slice(i, i + 25))
-        if (chunkErr) { console.error('production_people load failed', chunkErr); alert('שגיאה בטעינת הצוות: ' + chunkErr.message); break }
-        if (chunk) ppl.push(...chunk)
+    const map = {}
+    ;(evs || []).forEach(e => { map[e.id] = emptySlots() })
+    ;(ppl || []).forEach(p => {
+      if (map[p.production_event_id] && p.slot < SLOTS) {
+        map[p.production_event_id][p.slot] = { slot: p.slot, name: p.name || '', status: p.status || 'white', note: p.note || '' }
       }
-      const map = {}
-      evs.forEach(e => { map[e.id] = emptySlots() })
-      ;(ppl || []).forEach(p => {
-        if (map[p.production_event_id] && p.slot < SLOTS) {
-          map[p.production_event_id][p.slot] = { slot: p.slot, name: p.name || '', status: p.status || 'white', note: p.note || '' }
-        }
-      })
-      setSlots(map)
-    }
+    })
+    setSlots(map)
     setLoading(false)
+  }
+  async function load() {
+    const cached = getCached('production:inquiries')
+    if (cached) applyLoaded(cached)
+    const [{ data: evs }, { data: ts }, { data: gscheds }] = await Promise.all([
+      supabase.from('production_events').select('*'),
+      supabase.from('event_types').select('*').order('sort_order'),
+      supabase.from('general_schedules').select('id,title,linked_event_id'),
+    ])
+    let ppl = []
+    if (evs?.length) {
+      // מנות של 25 (URL ארוך מדי נחתך) — אבל כל המנות יוצאות במקביל, לא אחת אחרי השנייה
+      const ids = evs.map(e => e.id)
+      const chunks = []
+      for (let i = 0; i < ids.length; i += 25) chunks.push(ids.slice(i, i + 25))
+      const results = await Promise.all(chunks.map(c => supabase.from('production_people').select('*').in('production_event_id', c)))
+      const failed = results.find(r => r.error)
+      if (failed) { console.error('production_people load failed', failed.error); alert('שגיאה בטעינת הצוות: ' + failed.error.message) }
+      results.forEach(r => { if (r.data) ppl.push(...r.data) })
+    }
+    applyLoaded(setCached('production:inquiries', { evs, ts, gscheds, ppl }))
   }
 
   const linkedFor = ev => allGenScheds.find(g => g.linked_event_id === ev.id) || null
@@ -671,7 +683,7 @@ function ProductionInquiries() {
     if (!items.length) { alert('אין פעולות בירוק לאיש הצוות הזה'); return null }
     items.sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.event_name || '').localeCompare(b.event_name || '', 'he'))
     let uid = null
-    try { const { data } = await supabase.auth.getUser(); uid = data?.user?.id || null } catch (e) {}
+    try { const u = await getSessionUser(); uid = u?.id || null } catch (e) {}
     const token = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2))
     const { data, error } = await supabase.from('review_links').insert({ token, person_name: name, created_by: uid, items }).select().single()
     if (error) { alert('שגיאה: ' + error.message); return null }
@@ -2449,20 +2461,20 @@ function ProductionTasks() {
 
   useEffect(() => { load() }, [])
   async function load() {
-    setLoading(true)
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user) {
-      const { data: p } = await supabase.from('profiles').select('full_name').eq('id', user.id).single()
-      setMe(p?.full_name || user.email || '')
-    }
-    const [{ data: ts }, { data: cs }] = await Promise.all([
+    const cachedT = getCached('production:tasks')
+    if (cachedT) { setTasks(cachedT.ts || []); setCommentsByTask(cachedT.map || {}); setLoading(false) } else setLoading(true)
+    const [prof, { data: ts }, { data: cs }] = await Promise.all([
+      getProfile(),
       supabase.from('production_tasks').select('*').order('created_at', { ascending: false }),
       supabase.from('production_task_comments').select('*').order('created_at', { ascending: true }),
     ])
+    const user = await getSessionUser()
+    if (user) setMe(prof?.full_name || user.email || '')
     setTasks(ts || [])
     const map = {}
     for (const cmt of (cs || [])) { (map[cmt.task_id] = map[cmt.task_id] || []).push(cmt) }
     setCommentsByTask(map)
+    setCached('production:tasks', { ts, map })
     setLoading(false)
   }
   function fmtDT(iso) {
@@ -2602,12 +2614,9 @@ export default function ProductionPage() {
   const rootRef = useRef(null)
 
   useEffect(() => {
-    supabase.auth.getUser().then(async ({ data }) => {
-      if (!data.user) return
-      const { data: p } = await supabase.from('profiles').select('*').eq('id', data.user.id).single()
-      setProfile(p)
-      setTab('inquiries')
-    })
+    // הטאב נפתח מיד; הפרופיל (נדרש רק לתכנון פרויקטים) מגיע מהמטמון של הסשן בלי לחסום
+    setTab('inquiries')
+    getProfile().then(p => { if (p) setProfile(p) })
   }, [])
 
   function scrollToTop() {

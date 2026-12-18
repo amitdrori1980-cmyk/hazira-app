@@ -2,6 +2,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser, getProfile } from '@/lib/session'
+// HAZIRA-LAYOUT-FASTPOLL-V1
 import HaziraLogo from '@/components/HaziraLogo'
 import Link from 'next/link'
 
@@ -160,9 +162,9 @@ export default function DashboardLayout({ children }) {
       .channel('layout-messages')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (payload) => {
         const m = payload.new
-        const { data: { user } } = await supabase.auth.getUser()
+        const user = await getSessionUser()
         if (!user) return
-        const { data: p } = await supabase.from('profiles').select('*').eq('id', user.id).single()
+        const p = await getProfile()
         const relevant = p?.is_manager || m.to_dept === 'all' || m.to_dept === p?.dept || m.to_user === user.id
         if (!relevant) return
         if (!muted) playSound()
@@ -176,9 +178,9 @@ export default function DashboardLayout({ children }) {
   useEffect(() => {
     let lastCount = -1
     const poll = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
+      const user = await getSessionUser()
       if (!user) return
-      const { data: p2 } = await supabase.from('profiles').select('*').eq('id', user.id).single()
+      const p2 = await getProfile()
       let countQ = supabase.from('messages').select('id', { count: 'exact' }).eq('read', false)
       if (p2?.role_type !== 'admin') countQ = countQ.or(`to_user.eq.${user.id},to_dept.eq.all`)
       const { count } = await countQ

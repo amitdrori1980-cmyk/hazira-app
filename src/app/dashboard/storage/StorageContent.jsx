@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { BOARDS, cellLabelOf } from '../gear/layouts'
-// HAZIRA-STORAGE-BOARDSEARCH-V2
+import { getCached, setCached } from '@/lib/pageCache'
+// HAZIRA-STORAGE-FASTLOAD-V3
 
 const norm = s => (s || '').normalize('NFC').trim().toLowerCase()
 
@@ -23,16 +24,18 @@ export default function StorageContent({ onOpenBoardCell }) {
     const { data: { user } } = await supabase.auth.getUser()
     const { data: p } = await supabase.from('profiles').select('is_manager').eq('id', user.id).single()
     setIsManager(p?.is_manager || false)
-    const { data } = await supabase.from('storage_items').select('*').order('name')
-    setItems(data || [])
-    setLoading(false)
-    // ארונות — נטענים ברקע, לא חוסמים את המסך
+    const cached = getCached('storage:all')
+    if (cached) { setItems(cached.items); setBoardRows(cached.all); setLoading(false) }
+    const [{ data }, ...boardRes] = await Promise.all([
+      supabase.from('storage_items').select('*').order('name'),
+      ...BOARDS.map(b => supabase.from(b.rowsTable).select('id, cell, content, position')),
+    ])
     const all = []
-    for (const b of BOARDS) {
-      const { data: rows } = await supabase.from(b.rowsTable).select('id, cell, content, position')
-      ;(rows || []).forEach(r => { if (r.content?.trim()) all.push({ ...r, boardId: b.id, boardLabel: b.label }) })
-    }
+    BOARDS.forEach((b, i) => { (boardRes[i].data || []).forEach(r => { if (r.content?.trim()) all.push({ ...r, boardId: b.id, boardLabel: b.label }) }) })
+    setCached('storage:all', { items: data || [], all })
+    setItems(data || [])
     setBoardRows(all)
+    setLoading(false)
   }
 
   async function addItem(e) {

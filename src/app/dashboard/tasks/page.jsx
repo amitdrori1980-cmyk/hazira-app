@@ -1,6 +1,8 @@
 'use client'
 import React, { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getCached, setCached } from '@/lib/pageCache'
+import { getSessionUser, getProfile } from '@/lib/session'
 // HAZIRA-TASKS-REBUILD-V11
 
 const TEAM = ['עמית','לאה','עינת','מרקו','ניב','דונדו','איתן','נועה']
@@ -46,26 +48,32 @@ export default function TasksPage() {
 
   useEffect(() => { load() }, [])
 
-  async function load() {
-    const { data: { user } } = await supabase.auth.getUser()
-    setUid(user.id)
-    const { data: p } = await supabase.from('profiles').select('*').eq('id', user.id).single()
-    setMe(p?.full_name || '')
-    setIsManager(p?.is_manager || false)
-    const { data: ppl } = await supabase.from('profiles').select('id, full_name')
-    setPeople(ppl || [])
-    const { data: crewData } = await supabase.from('crew_members').select('id, full_name, role').eq('active', true).order('full_name')
-    setCrew(crewData || [])
-    const { data } = await supabase.from('tasks').select('*').order('created_at', { ascending: false })
-    setTasks(data || [])
-    const ids = (data || []).map(t => t.id)
-    if (ids.length) {
-      const { data: cs } = await supabase.from('task_comments').select('*').in('task_id', ids).order('created_at')
-      const cmap = {}
-      ;(cs || []).forEach(c => { (cmap[c.task_id] = cmap[c.task_id] || []).push(c) })
-      setComments(cmap)
-    }
+  // HAZIRA-TASKS-FASTLOAD: מטמון + כל השאילתות במקביל (היו 7 בטור)
+  function applyLoaded(d) {
+    setUid(d.user?.id || null)
+    setMe(d.p?.full_name || '')
+    setIsManager(d.p?.is_manager || false)
+    setPeople(d.ppl || [])
+    setCrew(d.crewData || [])
+    setTasks(d.data || [])
+    const cmap = {}
+    ;(d.cs || []).forEach(c => { (cmap[c.task_id] = cmap[c.task_id] || []).push(c) })
+    setComments(cmap)
     setLoading(false)
+  }
+  async function load() {
+    const cached = getCached('tasks:all')
+    if (cached) applyLoaded(cached)
+    const [user, p, { data: ppl }, { data: crewData }, { data }, { data: cs }] = await Promise.all([
+      getSessionUser(),
+      getProfile(),
+      supabase.from('profiles').select('id, full_name'),
+      supabase.from('crew_members').select('id, full_name, role').eq('active', true).order('full_name'),
+      supabase.from('tasks').select('*').order('created_at', { ascending: false }),
+      // תגובות: כולן בשאילתה אחת במקום לפי מזהי משימות (חוסך סבב רשת ונמנע מ-URL ארוך)
+      supabase.from('task_comments').select('*').order('created_at'),
+    ])
+    applyLoaded(setCached('tasks:all', { user, p, ppl, crewData, data, cs }))
   }
 
   async function addTask() {

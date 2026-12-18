@@ -7,6 +7,8 @@
 // HAZIRA-PROJPLANS-V12
 import { useEffect, useState, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getSessionUser } from '@/lib/session'
+// HAZIRA-PROJPLANS-FASTLOAD-V34
 
 const HE_DAYS   = ['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳']
 const HE_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
@@ -171,12 +173,14 @@ export default function ProjectPlansMode({ profile }) {
     if (eids.length) {
       // טעינה במנות (URL קצר): צוות חי + שמות אירועים חיים מההפקה
       const ppl = [], evs = []
-      for (let i = 0; i < eids.length; i += 25) {
-        const part = eids.slice(i, i + 25)
-        const [{ data: p1 }, { data: e1 }] = await Promise.all([
-          supabase.from('production_people').select('production_event_id,slot,name,status').in('production_event_id', part).order('slot'),
-          supabase.from('production_events').select('id,event_name').in('id', part),
-        ])
+      const parts = []
+      for (let i = 0; i < eids.length; i += 25) parts.push(eids.slice(i, i + 25))
+      // כל המנות במקביל (ולא אחת אחרי השנייה)
+      const partResults = await Promise.all(parts.map(part => Promise.all([
+        supabase.from('production_people').select('production_event_id,slot,name,status').in('production_event_id', part).order('slot'),
+        supabase.from('production_events').select('id,event_name').in('id', part),
+      ])))
+      for (const [{ data: p1 }, { data: e1 }] of partResults) {
         if (p1) ppl.push(...p1); if (e1) evs.push(...e1)
       }
       const map = {}
@@ -503,7 +507,7 @@ export default function ProjectPlansMode({ profile }) {
         })
       })
       const missing=[]
-      let uid=null; try{const {data}=await supabase.auth.getUser(); uid=data?.user?.id||null}catch(e){}
+      let uid=null; try{const u=await getSessionUser(); uid=u?.id||null}catch(e){}
       const { data: existingLinks } = await supabase.from('review_links').select('token,person_name,items').eq('plan_id', plan.id)
       const existByName={}; (existingLinks||[]).forEach(l=>{ existByName[normNm(l.person_name)]=l })
       const links=[]

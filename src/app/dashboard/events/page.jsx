@@ -2,6 +2,8 @@
 import { useEffect, useState, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
+import { getProfile } from '@/lib/session'
+// HAZIRA-EVENTS-FASTLOAD-V8
 // HAZIRA-EVENTS-SKETCH-V2
 // HAZIRA-EVENTS-NOCREWNOTES-V3
 // HAZIRA-EVENTS-PASTMONTHS-V6
@@ -70,9 +72,8 @@ function EventsPageInner() {
       supabase.from('event_crew').select('event_id,crew_member_id'),
       supabase.from('event_equipment').select('event_id,equipment_id,quantity_needed,note'),
     ])
-    // סקיצות גלויות למנהלים בלבד
-    const { data: { user } } = await supabase.auth.getUser()
-    const { data: prof } = user ? await supabase.from('profiles').select('*').eq('id', user.id).single() : { data: null }
+    // סקיצות גלויות למנהלים בלבד (פרופיל מהמטמון של הסשן — בלי בקשת רשת נוספת)
+    const prof = await getProfile()
     setProfile(prof)
     const canSeeSketch = !!prof?.is_manager
     setEvents(canSeeSketch ? (evs || []) : (evs || []).filter(e => e.type !== SKETCH_TYPE))
