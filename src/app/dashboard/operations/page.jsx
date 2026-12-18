@@ -43,7 +43,7 @@ export default function OperationsPage() {
   const [boardSlots, setBoardSlots] = useState([])
   const [showEvents, setShowEvents] = useState([])
   const [boardAddFor, setBoardAddFor] = useState(false)
-  // HAZIRA-OPS-MONTHS-V1: כיווץ לפי חודשים בטאב אילוצים (כמו בהפקה טכנית) — הכל מכווץ כברירת מחדל
+  // HAZIRA-OPS-MONTHS-V2: כיווץ לפי חודשים בטאב אילוצים (כמו בהפקה טכנית) — הכל מכווץ כברירת מחדל
   const [opsMonthsOpen, setOpsMonthsOpen] = useState({})
   const toggleOpsMonth = k => setOpsMonthsOpen(p => ({ ...p, [k]: !p[k] }))
   const [confirmPast, setConfirmPast] = useState(false)
@@ -686,8 +686,59 @@ export default function OperationsPage() {
     if (!n) alert('כל הצוות כבר משובץ בקטגוריות לפי התפקידים')
   }
 
+  // HAZIRA-OPS-MERGEDAY-V1: כרטיס אחד לכל תאריך — כמה אירועים באותו יום מאוחדים לשם אחד
+  const hhmm = t => (t || '').slice(0, 5)
+  function mergedName(items) {
+    // items: [{ title, time }] → "אוטו (20:00, 22:00) · האוגרת 1 · האוגרת 2"
+    const groups = []
+    items.forEach(it => {
+      const t = (it.title || '').trim()
+      let g = groups.find(x => x.title === t)
+      if (!g) { g = { title: t, times: [] }; groups.push(g) }
+      if (hhmm(it.time)) g.times.push(hhmm(it.time))
+    })
+    return groups.map(g => g.times.length > 1 ? `${g.title} (${[...new Set(g.times)].sort().join(', ')})` : g.title).join(' · ')
+  }
+  function earliest(times) { const ts = times.map(hhmm).filter(Boolean).sort(); return ts[0] || '' }
+  // מיזוג כרטיסים קיימים שחולקים תאריך: נשאר הכרטיס הראשון (עם הצוות שלו), השם מאוחד, השאר נמחקים (מחיקה רכה)
+  async function mergeSameDayRows() {
+    const byDate = {}
+    boardRows.filter(r => r.date).forEach(r => (byDate[r.date] ||= []).push(r))
+    const dups = Object.values(byDate).filter(g => g.length > 1)
+    if (!dups.length) { alert('אין כרטיסים כפולים באותו תאריך'); return }
+    let merged = 0
+    for (const g of dups) {
+      g.sort((a, b) => (hhmm(a.time) || '99').localeCompare(hhmm(b.time) || '99'))
+      const keep = g[0], rest = g.slice(1)
+      // שם מאוחד: מפרקים שמות שכבר אוחדו בעבר לפי " · "
+      const items = g.flatMap(r => (r.event_name || '').split(' · ').map(t => ({ title: t.replace(/\s*\([^)]*\)\s*$/, ''), time: r.time })))
+      const name = mergedName(items)
+      const time = earliest(g.map(r => r.time))
+      const { error } = await supabase.from('operations_board_rows').update({ event_name: name, time }).eq('id', keep.id)
+      if (error) { alert('שגיאה במיזוג: ' + error.message); return }
+      const { error: e2 } = await supabase.from('operations_board_rows').update({ deleted_at: new Date().toISOString() }).in('id', rest.map(r => r.id))
+      if (e2) { alert('שגיאה במיזוג: ' + e2.message); return }
+      const gone = new Set(rest.map(r => r.id))
+      setBoardRows(prev => prev.filter(r => !gone.has(r.id)).map(r => r.id === keep.id ? { ...r, event_name: name, time } : r))
+      merged += rest.length
+    }
+    alert(`אוחדו ${merged} כרטיסים לתוך ${dups.length} תאריכים`)
+  }
+
   async function addBoardRow({ event_id = null, event_name, date = null, time = '' }) {
     const user = await getSessionUser()
+    // אם כבר יש כרטיס באותו תאריך — מצרפים אליו את שם האירוע במקום לפתוח כרטיס נוסף
+    const existing = date ? boardRows.find(r => r.date === date) : null
+    if (existing) {
+      if ((existing.event_name || '').includes((event_name || '').trim())) { alert('האירוע כבר מופיע בכרטיס של התאריך הזה'); return }
+      const name = mergedName([...(existing.event_name || '').split(' · ').map(t => ({ title: t.replace(/\s*\([^)]*\)\s*$/, ''), time: existing.time })), { title: event_name, time }])
+      const t = earliest([existing.time, time])
+      const { error } = await supabase.from('operations_board_rows').update({ event_name: name, time: t }).eq('id', existing.id)
+      if (error) { alert('שגיאה: ' + error.message); return }
+      setBoardRows(prev => prev.map(r => r.id === existing.id ? { ...r, event_name: name, time: t } : r))
+      setBoardAddFor(false); setBoardImportSearch(''); setBoardManual({ event_name: '', date: '' })
+      return
+    }
     const { data, error } = await supabase.from('operations_board_rows').insert({
       event_id, event_name, date, time, bar_open_time: '', created_by: user?.id
     }).select().single()
@@ -702,13 +753,31 @@ export default function OperationsPage() {
     const lo = from <= to ? from : to
     const hi = from <= to ? to : from
     const existingIds = new Set(boardRows.map(r => r.event_id).filter(Boolean))
-    const toAdd = showEvents.filter(ev => ev.date && ev.date >= lo && ev.date <= hi && !existingIds.has(ev.id))
+    const toAdd = showEvents.filter(ev => ev.date && ev.date >= lo && ev.date <= hi && !existingIds.has(ev.id)
+      && !boardRows.some(r => r.date === ev.date && (r.event_name || '').includes((ev.title || '').trim())))
     if (toAdd.length === 0) { alert('אין מופעים חדשים בטווח'); return }
     const user = await getSessionUser()
-    const rows = toAdd.map(ev => ({ event_id: ev.id, event_name: ev.title, date: ev.date, time: ev.time || '', bar_open_time: '', created_by: user?.id }))
-    const { data, error } = await supabase.from('operations_board_rows').insert(rows).select()
-    if (error) { alert('שגיאה: ' + error.message); return }
-    if (data) { setBoardRows(prev => [...prev, ...data]); await autoFillRowSlots(data.map(r => r.id)) }
+    // כרטיס אחד לכל תאריך: אירועים באותו יום מאוחדים לשם אחד; אם כבר יש כרטיס ליום — מצרפים אליו
+    const byDate = {}
+    toAdd.forEach(ev => (byDate[ev.date] ||= []).push(ev))
+    const inserts = []
+    for (const [date, evs] of Object.entries(byDate)) {
+      const existing = boardRows.find(r => r.date === date)
+      if (existing) {
+        const items = [...(existing.event_name || '').split(' · ').map(t => ({ title: t.replace(/\s*\([^)]*\)\s*$/, ''), time: existing.time })), ...evs.map(ev => ({ title: ev.title, time: ev.time }))]
+        const name = mergedName(items), t = earliest([existing.time, ...evs.map(ev => ev.time)])
+        await supabase.from('operations_board_rows').update({ event_name: name, time: t }).eq('id', existing.id)
+        setBoardRows(prev => prev.map(r => r.id === existing.id ? { ...r, event_name: name, time: t } : r))
+      } else {
+        evs.sort((a, b) => (hhmm(a.time) || '99').localeCompare(hhmm(b.time) || '99'))
+        inserts.push({ event_id: evs[0].id, event_name: mergedName(evs), date, time: earliest(evs.map(ev => ev.time)), bar_open_time: '', created_by: user?.id })
+      }
+    }
+    if (inserts.length) {
+      const { data, error } = await supabase.from('operations_board_rows').insert(inserts).select()
+      if (error) { alert('שגיאה: ' + error.message); return }
+      if (data) { setBoardRows(prev => [...prev, ...data]); await autoFillRowSlots(data.map(r => r.id)) }
+    }
     setBoardAddFor(false); setBoardRange({ from: '', to: '' })
   }
 
@@ -847,6 +916,12 @@ export default function OperationsPage() {
                       <i className="ti ti-users" style={{fontSize:14}}/> מלא צוות
                     </button>
                   )}
+                  {(() => { const d = {}; boardRows.forEach(r => { if (r.date) d[r.date] = (d[r.date] || 0) + 1 }); const n = Object.values(d).filter(c => c > 1).length; return n > 0 && (
+                    <button onClick={mergeSameDayRows}
+                      className="text-[13px] px-4 py-2 rounded-lg border border-gray-300 text-gray-500 hover:bg-gray-50 flex items-center gap-1">
+                      <i className="ti ti-arrows-join" style={{fontSize:14}}/> אחד לפי תאריך ({n})
+                    </button>
+                  ) })()}
                   {pastBoardRows().length > 0 && (
                     confirmPast ? (
                       <span className="flex items-center gap-1 text-[12px]">
