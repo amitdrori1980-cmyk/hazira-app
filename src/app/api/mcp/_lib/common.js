@@ -1,4 +1,4 @@
-// HAZIRA-MCP-COMMON-V2
+// HAZIRA-MCP-COMMON-V3
 import { createClient } from '@supabase/supabase-js'
 
 export const APP_URL = 'https://hazira-app.vercel.app'
@@ -40,6 +40,13 @@ export const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '')
 export const STATUS_LABEL = { white: 'לא נבדק', green: 'מוכן לבדיקה', teal: 'נשלח, ממתין לתשובה', yellow: 'אישר', red: 'לא יכול', purple: 'דורש בירור' }
 export const STATUS_VALUES = Object.keys(STATUS_LABEL)
 export const SLOTS = 14
+// מחלקות: הפקה טכנית ומחלקת תפעול — אותו מבנה, טבלאות שונות
+export const DEPTS = {
+  production: { id: 'production', label: 'הפקה טכנית', events: 'production_events', people: 'production_people' },
+  ops:        { id: 'ops',        label: 'מחלקת תפעול', events: 'ops_events',        people: 'ops_people' },
+}
+export const DEPT_IDS = Object.keys(DEPTS)
+export const deptOf = d => DEPTS[d] || DEPTS.production
 export const VENUES = ['אולם 1','אולם 2','אולם 3','אולם 4','אולם 5','תיאטרון הבית','דירה']
 
 export const BOARDS = [
@@ -102,13 +109,14 @@ export async function findCalendarEvent(sb, { event_id, title, date }) {
   return pick.length === 1 ? { one: pick[0], many: [] } : { one: null, many: rows }
 }
 
-export async function findProductionEvent(sb, { production_event_id, event_name, date }) {
+export async function findProductionEvent(sb, { production_event_id, event_name, date, dept }) {
+  const D = deptOf(dept)
   if (production_event_id) {
-    const { data, error } = await sb.from('production_events').select('*').eq('id', production_event_id).maybeSingle()
+    const { data, error } = await sb.from(D.events).select('*').eq('id', production_event_id).maybeSingle()
     if (error) throw new Error(error.message)
     return data ? { one: data, many: [] } : { one: null, many: [] }
   }
-  let q = sb.from('production_events').select('*').is('deleted_at', null).order('date')
+  let q = sb.from(D.events).select('*').is('deleted_at', null).order('date')
   if (date) q = q.eq('date', date)
   if (event_name) q = q.ilike('event_name', `%${nn(event_name)}%`)
   const { data, error } = await q.limit(20)

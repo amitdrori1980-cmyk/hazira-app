@@ -1,11 +1,13 @@
-// HAZIRA-MCP-READ-V3
+// HAZIRA-MCP-READ-V4
 import { z } from 'zod'
-import { db, nn, lc, todayIL, addDays, fmt, STATUS_LABEL, BOARDS, BOARD_IDS, boardOf, cellKeyOf, scoped, text, APP_URL } from './common'
+import { db, nn, lc, todayIL, addDays, fmt, STATUS_LABEL, BOARDS, BOARD_IDS, boardOf, cellKeyOf, scoped, text, APP_URL, DEPT_IDS, deptOf } from './common'
 
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+const DEPT = z.enum(DEPT_IDS).default('production').describe('production = הפקה טכנית (ברירת מחדל), ops = מחלקת תפעול')
 
-export async function loadProduction(sb, from, to) {
-  let q = sb.from('production_events').select('id, event_name, date, venue, type').is('deleted_at', null).order('date')
+export async function loadProduction(sb, from, to, dept) {
+  const D = deptOf(dept)
+  let q = sb.from(D.events).select('id, event_name, date, venue, type').is('deleted_at', null).order('date')
   if (from) q = q.gte('date', from)
   if (to) q = q.lte('date', to)
   const { data: evs, error } = await q
@@ -13,7 +15,7 @@ export async function loadProduction(sb, from, to) {
   const ids = (evs || []).map(e => e.id)
   const people = []
   for (let i = 0; i < ids.length; i += 25) {
-    const { data: chunk, error: pe } = await sb.from('production_people').select('production_event_id, slot, name, status, note').in('production_event_id', ids.slice(i, i + 25))
+    const { data: chunk, error: pe } = await sb.from(D.people).select('production_event_id, slot, name, status, note').in('production_event_id', ids.slice(i, i + 25))
     if (pe) throw new Error(pe.message)
     people.push(...(chunk || []))
   }
@@ -61,22 +63,24 @@ export function registerReadTools(server) {
 
   server.registerTool('upcoming_events', {
     title: 'אירועים קרובים עם הצוות שלהם',
-    description: 'רשימת אירועים מהיומן בטווח תאריכים (ברירת מחדל: 7 הימים הקרובים), כולל הצוות המשובץ בהפקה הטכנית וסטטוס האישור של כל אחד. מחזיר מזהים של אירועי היומן ושל אירועי ההפקה.',
+    description: 'רשימת אירועים מהיומן בטווח תאריכים (ברירת מחדל: 7 הימים הקרובים), כולל הצוות המשובץ (הפקה טכנית, או מחלקת תפעול עם dept=ops) וסטטוס האישור של כל אחד. מחזיר מזהים של אירועי היומן ושל כרטיסי המחלקה.',
     inputSchema: z.object({
       from: z.string().optional().describe('תאריך התחלה YYYY-MM-DD (ברירת מחדל: היום)'),
       to: z.string().optional().describe('תאריך סיום YYYY-MM-DD (ברירת מחדל: from + 7 ימים)'),
+      dept: DEPT,
     }),
     annotations: RO,
-  }, async ({ from, to }) => {
+  }, async ({ from, to, dept }) => {
     const sb = db()
     const f = from || todayIL()
     const t = to || addDays(f, 7)
     const { data: evs, error } = await sb.from('events').select('id,title,date,time,venue,type').is('deleted_at', null).gte('date', f).lte('date', t).order('date').order('time')
     if (error) return text('שגיאה: ' + error.message)
-    const prod = await loadProduction(sb, f, t)
+    const prod = await loadProduction(sb, f, t, dept)
+    const D = deptOf(dept)
     const lines = (evs || []).map(e => {
       const p = prod.find(x => lc(x.event_name) === lc(e.title) && x.date === e.date)
-      const crew = p ? `  הפקה: [${p.id}]\n` + crewLines(p.people) : '  (לא קיים בהפקה הטכנית — אפשר ליצור עם create_production_event)'
+      const crew = p ? `  ${D.label}: [${p.id}]\n` + crewLines(p.people) : `  (לא קיים ב${D.label} — אפשר ליצור עם create_production_event)`
       return `${e.title} — ${fmt(e.date)}${e.time ? ' ' + e.time : ''}${e.venue ? ' · ' + e.venue : ''}${e.type ? ' · ' + e.type : ''} [${e.id}]\n${crew}`
     })
     return text(lines.length ? `אירועים ${fmt(f)} עד ${fmt(t)}:\n\n` + lines.join('\n\n') : `אין אירועים ביומן בין ${fmt(f)} ל-${fmt(t)}.`)
@@ -84,21 +88,22 @@ export function registerReadTools(server) {
 
   server.registerTool('event_crew', {
     title: 'צוות של אירוע',
-    description: 'הצוות המשובץ לאירוע מסוים בהפקה הטכנית, עם סטטוס אישור ומספר משבצת לכל אדם. מחפש לפי שם האירוע (חלקי) ואופציונלית תאריך.',
+    description: 'הצוות המשובץ לאירוע מסוים (הפקה טכנית, או מחלקת תפעול עם dept=ops), עם סטטוס אישור ומספר משבצת לכל אדם. מחפש לפי שם האירוע (חלקי) ואופציונלית תאריך.',
     inputSchema: z.object({
       name: z.string().min(1).describe('שם האירוע או חלק ממנו'),
       date: z.string().optional().describe('תאריך YYYY-MM-DD לצמצום, אם יש כמה מופעים'),
+      dept: DEPT,
     }),
     annotations: RO,
-  }, async ({ name, date }) => {
-    const sb = db()
-    let q = sb.from('production_events').select('id, event_name, date, venue, type').is('deleted_at', null).ilike('event_name', `%${nn(name)}%`).order('date')
+  }, async ({ name, date, dept }) => {
+    const sb = db(); const D = deptOf(dept)
+    let q = sb.from(D.events).select('id, event_name, date, venue, type').is('deleted_at', null).ilike('event_name', `%${nn(name)}%`).order('date')
     if (date) q = q.eq('date', date)
     const { data: evs, error } = await q.limit(10)
     if (error) return text('שגיאה: ' + error.message)
-    if (!evs?.length) return text(`לא נמצא אירוע בהפקה הטכנית בשם "${name}"${date ? ' בתאריך ' + fmt(date) : ''}.`)
+    if (!evs?.length) return text(`לא נמצא אירוע ב${D.label} בשם "${name}"${date ? ' בתאריך ' + fmt(date) : ''}.`)
     const ids = evs.map(e => e.id)
-    const { data: people } = await sb.from('production_people').select('production_event_id, slot, name, status, note').in('production_event_id', ids)
+    const { data: people } = await sb.from(D.people).select('production_event_id, slot, name, status, note').in('production_event_id', ids)
     const out = evs.map(e => {
       const ps = (people || []).filter(p => p.production_event_id === e.id && nn(p.name)).sort((a, b) => a.slot - b.slot)
       const ok = ps.filter(p => p.status === 'yellow').length
@@ -109,18 +114,19 @@ export function registerReadTools(server) {
 
   server.registerTool('pending_confirmations', {
     title: 'מי עוד לא אישר',
-    description: 'כל אנשי הצוות שעדיין לא אישרו (או סירבו) לאירועים בטווח תאריכים, מקובצים לפי אירוע. כולל לינק הבדיקה האישי אם קיים.',
+    description: 'כל אנשי הצוות שעדיין לא אישרו (או סירבו) לאירועים בטווח תאריכים (הפקה טכנית, או מחלקת תפעול עם dept=ops), מקובצים לפי אירוע. כולל לינק הבדיקה האישי אם קיים.',
     inputSchema: z.object({
       from: z.string().optional().describe('תאריך התחלה YYYY-MM-DD (ברירת מחדל: היום)'),
       to: z.string().optional().describe('תאריך סיום YYYY-MM-DD (ברירת מחדל: from + 30 ימים)'),
+      dept: DEPT,
     }),
     annotations: RO,
-  }, async ({ from, to }) => {
+  }, async ({ from, to, dept }) => {
     const sb = db()
     const f = from || todayIL()
     const t = to || addDays(f, 30)
-    const prod = await loadProduction(sb, f, t)
-    const { data: links } = await sb.from('review_links').select('token, person_name, created_at').not('plan_id', 'is', null).order('created_at', { ascending: false })
+    const prod = await loadProduction(sb, f, t, dept)
+    const { data: links } = await sb.from('review_links').select('token, person_name, created_at').eq('dept', dept || 'production').order('created_at', { ascending: false })
     const linkOf = {}
     ;(links || []).forEach(l => { const k = lc(l.person_name); if (!linkOf[k]) linkOf[k] = `${APP_URL}/review-cal/${l.token}` })
     const out = []
@@ -142,14 +148,15 @@ export function registerReadTools(server) {
       name: z.string().min(1).describe('שם האדם (או חלק ממנו)'),
       from: z.string().optional().describe('תאריך התחלה YYYY-MM-DD (ברירת מחדל: היום)'),
       to: z.string().optional().describe('תאריך סיום YYYY-MM-DD (ברירת מחדל: from + 60 ימים)'),
+      dept: DEPT,
     }),
     annotations: RO,
-  }, async ({ name, from, to }) => {
+  }, async ({ name, from, to, dept }) => {
     const sb = db()
     const f = from || todayIL()
     const t = to || addDays(f, 60)
     const key = lc(name)
-    const prod = await loadProduction(sb, f, t)
+    const prod = await loadProduction(sb, f, t, dept)
     const assigned = []
     prod.forEach(e => e.people.forEach(p => { if (lc(p.name).includes(key)) assigned.push(`  • ${fmt(e.date)} — ${e.event_name}${e.venue ? ' · ' + e.venue : ''} — ${STATUS_LABEL[p.status] || 'לא נבדק'} [${e.id}]`) }))
     const { data: cons } = await sb.from('crew_constraints').select('id,crew_name,date,date_to,available,hours,notes').ilike('crew_name', `%${nn(name)}%`).gte('date', f).lte('date', t).order('date')

@@ -1,15 +1,16 @@
-// HAZIRA-MCP-WRITE-V3
+// HAZIRA-MCP-WRITE-V4
 // כלי כתיבה: כולם עם dry_run, רישום ביומן פעולות, ומטא-דאטה readOnlyHint:false.
 // כלי מחיקה וכלי שליחת הודעות מסומנים destructiveHint:true.
 import { z } from 'zod'
 import {
   db, nn, lc, fmt, heDayName, isDate, STATUS_LABEL, STATUS_VALUES, SLOTS, VENUES,
   boardOf, cellKeyOf, scoped, withScope, BOARD_IDS, text, err, dry, logActivity,
-  findCalendarEvent, findProductionEvent, describeEvent, ambiguous, notFound, APP_URL,
+  findCalendarEvent, findProductionEvent, describeEvent, ambiguous, notFound, APP_URL, DEPT_IDS, DEPTS, deptOf,
 } from './common'
 
 const W  = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
 const WD = { readOnlyHint: false, destructiveHint: true,  idempotentHint: false, openWorldHint: false }
+const DEPT = z.enum(DEPT_IDS).default('production').describe('production = הפקה טכנית (ברירת מחדל), ops = מחלקת תפעול')
 const DRY = z.boolean().default(false).describe('true = לא לשנות כלום, רק להחזיר תיאור מדויק של מה שהיה משתנה')
 
 const evSel = {
@@ -18,9 +19,10 @@ const evSel = {
   date: z.string().optional().describe('תאריך YYYY-MM-DD לדיוק (אם אין מזהה)'),
 }
 const peSel = {
-  production_event_id: z.string().optional().describe('מזהה אירוע ההפקה (עדיף)'),
-  event_name: z.string().optional().describe('שם האירוע בהפקה (אם אין מזהה)'),
+  production_event_id: z.string().optional().describe('מזהה כרטיס האירוע במחלקה (עדיף)'),
+  event_name: z.string().optional().describe('שם האירוע במחלקה (אם אין מזהה)'),
   date: z.string().optional().describe('תאריך YYYY-MM-DD לדיוק (אם אין מזהה)'),
+  dept: DEPT,
 }
 
 async function pickCalendar(sb, a) {
@@ -95,12 +97,17 @@ export function registerWriteTools(server) {
     if (a.new_description !== undefined) patch.description = a.new_description
     if (!Object.keys(patch).length) return err('לא צוין שום שדה לעדכון.')
     const changes = Object.entries(patch).map(([k, v]) => `  ${k}: "${ev[k] ?? ''}" → "${v ?? ''}"`).join('\n')
-    // התאמה בהפקה לפי שם+תאריך ישנים
-    let pq = sb.from('production_events').select('id,event_name,date').is('deleted_at', null)
-    if (ev.date) pq = pq.eq('date', ev.date)
-    const { data: prows } = await pq
-    const pmatch = (prows || []).find(r => lc(r.event_name) === lc(ev.title))
-    const prop = pmatch ? `\n  + מופץ לכרטיס ההפקה [${pmatch.id}]` : '\n  (אין כרטיס הפקה תואם — לא מופץ)'
+    // התאמה בהפקה טכנית ובמחלקת תפעול לפי שם+תאריך ישנים
+    const matches = []
+    for (const D of Object.values(DEPTS)) {
+      let pq = sb.from(D.events).select('id,event_name,date').is('deleted_at', null)
+      if (ev.date) pq = pq.eq('date', ev.date)
+      const { data: prows } = await pq
+      const m = (prows || []).find(r => lc(r.event_name) === lc(ev.title))
+      if (m) matches.push({ D, id: m.id })
+    }
+    const pmatch = matches[0]
+    const prop = matches.length ? matches.map(m => `\n  + מופץ לכרטיס ${m.D.label} [${m.id}]`).join('') : '\n  (אין כרטיס מחלקה תואם — לא מופץ)'
     const what = `עדכון אירוע ${describeEvent(ev)}:\n${changes}${prop}`
     if (dry_run_of(a)) return dry(what)
     const { error } = await sb.from('events').update(patch).eq('id', ev.id)
@@ -112,8 +119,10 @@ export function registerWriteTools(server) {
       if (patch.date !== undefined) { pupd.date = patch.date; pupd.day = heDayName(patch.date) }
       if (patch.venue) pupd.venue = patch.venue
       if (patch.type) pupd.type = patch.type
-      const { error: pe } = await sb.from('production_events').update(pupd).eq('id', pmatch.id)
-      notes.push(pe ? `⚠️ עדכון ההפקה נכשל: ${pe.message}` : 'הופץ להפקה הטכנית')
+      for (const m of matches) {
+        const { error: pe } = await sb.from(m.D.events).update(pupd).eq('id', m.id)
+        notes.push(pe ? `⚠️ עדכון ${m.D.label} נכשל: ${pe.message}` : `הופץ ל${m.D.label}`)
+      }
     }
     if (ev.date && (patch.title !== undefined || patch.date !== undefined)) {
       await sb.from('crew_constraints').update({ notes: patch.title ?? ev.title, date: patch.date ?? ev.date })
@@ -144,28 +153,28 @@ export function registerWriteTools(server) {
   // הפקה טכנית
   // =========================================================
   server.registerTool('create_production_event', {
-    title: 'יצירת כרטיס בהפקה הטכנית (ייבוא מהיומן)',
-    description: 'מייבא אירוע מהיומן להפקה הטכנית (כמו "ייבא מהיומן"). חובה שהאירוע יהיה קיים ביומן.',
-    inputSchema: z.object({ ...evSel, dry_run: DRY }),
+    title: 'יצירת כרטיס אירוע במחלקה (ייבוא מהיומן)',
+    description: 'מייבא אירוע מהיומן להפקה הטכנית (ברירת מחדל) או למחלקת תפעול (dept=ops) — כמו "ייבא מהיומן". חובה שהאירוע יהיה קיים ביומן.',
+    inputSchema: z.object({ ...evSel, dept: DEPT, dry_run: DRY }),
     annotations: W,
   }, async (a) => {
-    const sb = db()
+    const sb = db(); const D = deptOf(a.dept)
     const { ev, fail } = await pickCalendar(sb, a); if (fail) return fail
-    const { data: ex } = await sb.from('production_events').select('id,event_name,date').is('deleted_at', null).eq('date', ev.date)
+    const { data: ex } = await sb.from(D.events).select('id,event_name,date').is('deleted_at', null).eq('date', ev.date)
     const exists = (ex || []).find(r => lc(r.event_name) === lc(ev.title))
-    if (exists) return err(`כבר קיים כרטיס הפקה לאירוע הזה [${exists.id}].`)
+    if (exists) return err(`כבר קיים כרטיס ב${D.label} לאירוע הזה [${exists.id}].`)
     const payload = { event_name: nn(ev.title), date: ev.date, day: heDayName(ev.date), venue: ev.venue || null, type: ev.type || null, notes: null }
-    const what = `יצירת כרטיס הפקה: "${payload.event_name}" — ${fmt(ev.date)}${ev.venue ? ' · ' + ev.venue : ''}`
+    const what = `יצירת כרטיס ב${D.label}: "${payload.event_name}" — ${fmt(ev.date)}${ev.venue ? ' · ' + ev.venue : ''}`
     if (dry_run_of(a)) return dry(what)
-    const { data, error } = await sb.from('production_events').insert(payload).select().single()
+    const { data, error } = await sb.from(D.events).insert(payload).select().single()
     if (error) return err(error.message)
-    await logActivity(sb, { tool: 'create_production_event', action: 'create', entity_type: 'production_event', entity_id: data.id, summary: `נוצר כרטיס הפקה "${data.event_name}" ב-${fmt(data.date)}`, details: payload })
-    return text(`✅ נוצר כרטיס הפקה: ${describeEvent(data)}`)
+    await logActivity(sb, { tool: 'create_production_event', action: 'create', entity_type: D.events, entity_id: data.id, summary: `נוצר כרטיס ${D.label} "${data.event_name}" ב-${fmt(data.date)}`, details: payload })
+    return text(`✅ נוצר כרטיס ${D.label}: ${describeEvent(data)}`)
   })
 
   server.registerTool('assign_crew', {
     title: 'שיבוץ איש צוות לאירוע',
-    description: 'משבץ אדם לאירוע בהפקה הטכנית (משבצת פנויה ראשונה, או משבצת שצוינה). לא שולח שום הודעה — לשליחת בקשת אישור יש כלי נפרד (send_approval_requests).',
+    description: 'משבץ אדם לאירוע בהפקה הטכנית או במחלקת תפעול (dept=ops) — משבצת פנויה ראשונה, או משבצת שצוינה. לא שולח שום הודעה — לשליחת בקשת אישור יש כלי נפרד (send_approval_requests).',
     inputSchema: z.object({
       ...peSel,
       name: z.string().min(1).describe('שם איש הצוות'),
@@ -176,9 +185,9 @@ export function registerWriteTools(server) {
     }),
     annotations: W,
   }, async (a) => {
-    const sb = db()
+    const sb = db(); const D = deptOf(a.dept)
     const { ev, fail } = await pickProduction(sb, a); if (fail) return fail
-    const { data: people } = await sb.from('production_people').select('slot,name,status').eq('production_event_id', ev.id)
+    const { data: people } = await sb.from(D.people).select('slot,name,status').eq('production_event_id', ev.id)
     const rows = people || []
     const already = rows.find(p => nn(p.name) && lc(p.name) === lc(a.name))
     if (already) return err(`${nn(a.name)} כבר משובץ/ת לאירוע הזה (משבצת ${already.slot}, ${STATUS_LABEL[already.status]}). לשינוי סטטוס: update_crew_status.`)
@@ -193,9 +202,9 @@ export function registerWriteTools(server) {
     }
     const what = `שיבוץ ${nn(a.name)} ל-${describeEvent(ev)} במשבצת ${slot}, סטטוס ${STATUS_LABEL[a.status]}${a.note ? ` (${a.note})` : ''}`
     if (dry_run_of(a)) return dry(what)
-    const { error } = await sb.from('production_people').upsert({ production_event_id: ev.id, slot, name: nn(a.name), status: a.status, note: a.note || '' }, { onConflict: 'production_event_id,slot' })
+    const { error } = await sb.from(D.people).upsert({ production_event_id: ev.id, slot, name: nn(a.name), status: a.status, note: a.note || '' }, { onConflict: 'production_event_id,slot' })
     if (error) return err(error.message)
-    await logActivity(sb, { tool: 'assign_crew', action: 'assign', entity_type: 'production_people', entity_id: `${ev.id}:${slot}`, summary: `${nn(a.name)} שובץ/ה ל"${ev.event_name}" (${fmt(ev.date)})`, details: { event: ev.event_name, date: ev.date, slot, status: a.status } })
+    await logActivity(sb, { tool: 'assign_crew', action: 'assign', entity_type: D.people, entity_id: `${ev.id}:${slot}`, summary: `${nn(a.name)} שובץ/ה ל"${ev.event_name}" (${fmt(ev.date)})`, details: { event: ev.event_name, date: ev.date, slot, status: a.status } })
     return text(`✅ ${what}`)
   })
 
@@ -211,16 +220,16 @@ export function registerWriteTools(server) {
     }),
     annotations: W,
   }, async (a) => {
-    const sb = db()
+    const sb = db(); const D = deptOf(a.dept)
     const { ev, fail } = await pickProduction(sb, a); if (fail) return fail
-    const { data: people } = await sb.from('production_people').select('slot,name,status,note').eq('production_event_id', ev.id)
+    const { data: people } = await sb.from(D.people).select('slot,name,status,note').eq('production_event_id', ev.id)
     const p = (people || []).find(x => nn(x.name) && lc(x.name) === lc(a.name)) || (people || []).find(x => lc(x.name).includes(lc(a.name)))
     if (!p) return err(`${nn(a.name)} לא משובץ/ת ל"${ev.event_name}". לשיבוץ: assign_crew.`)
     const what = `${nn(p.name)} ב-${describeEvent(ev)}: ${STATUS_LABEL[p.status]} → ${STATUS_LABEL[a.status]}${a.note !== undefined ? ` (הערה: "${a.note}")` : ''}`
     if (dry_run_of(a)) return dry(what)
-    const { error } = await sb.from('production_people').upsert({ production_event_id: ev.id, slot: p.slot, name: p.name, status: a.status, note: a.note ?? p.note ?? '' }, { onConflict: 'production_event_id,slot' })
+    const { error } = await sb.from(D.people).upsert({ production_event_id: ev.id, slot: p.slot, name: p.name, status: a.status, note: a.note ?? p.note ?? '' }, { onConflict: 'production_event_id,slot' })
     if (error) return err(error.message)
-    await logActivity(sb, { tool: 'update_crew_status', action: 'update', entity_type: 'production_people', entity_id: `${ev.id}:${p.slot}`, summary: `${nn(p.name)} ב"${ev.event_name}": ${STATUS_LABEL[p.status]} → ${STATUS_LABEL[a.status]}`, details: { from: p.status, to: a.status, note: a.note } })
+    await logActivity(sb, { tool: 'update_crew_status', action: 'update', entity_type: D.people, entity_id: `${ev.id}:${p.slot}`, summary: `${nn(p.name)} ב"${ev.event_name}": ${STATUS_LABEL[p.status]} → ${STATUS_LABEL[a.status]}`, details: { from: p.status, to: a.status, note: a.note } })
     return text(`✅ ${what}`)
   })
 
@@ -230,16 +239,16 @@ export function registerWriteTools(server) {
     inputSchema: z.object({ ...peSel, name: z.string().min(1), dry_run: DRY }),
     annotations: WD,
   }, async (a) => {
-    const sb = db()
+    const sb = db(); const D = deptOf(a.dept)
     const { ev, fail } = await pickProduction(sb, a); if (fail) return fail
-    const { data: people } = await sb.from('production_people').select('slot,name,status').eq('production_event_id', ev.id)
+    const { data: people } = await sb.from(D.people).select('slot,name,status').eq('production_event_id', ev.id)
     const p = (people || []).find(x => nn(x.name) && lc(x.name) === lc(a.name))
     if (!p) return err(`${nn(a.name)} לא משובץ/ת ל"${ev.event_name}".`)
     const what = `הסרת ${nn(p.name)} (משבצת ${p.slot}, ${STATUS_LABEL[p.status]}) מ-${describeEvent(ev)}`
     if (dry_run_of(a)) return dry(what)
-    const { error } = await sb.from('production_people').delete().eq('production_event_id', ev.id).eq('slot', p.slot)
+    const { error } = await sb.from(D.people).delete().eq('production_event_id', ev.id).eq('slot', p.slot)
     if (error) return err(error.message)
-    await logActivity(sb, { tool: 'delete_crew_assignment', action: 'delete', entity_type: 'production_people', entity_id: `${ev.id}:${p.slot}`, summary: `${nn(p.name)} הוסר/ה מ"${ev.event_name}" (${fmt(ev.date)})`, details: p })
+    await logActivity(sb, { tool: 'delete_crew_assignment', action: 'delete', entity_type: D.people, entity_id: `${ev.id}:${p.slot}`, summary: `${nn(p.name)} הוסר/ה מ"${ev.event_name}" (${fmt(ev.date)})`, details: p })
     return text(`🗑️ ${what}`)
   })
 
