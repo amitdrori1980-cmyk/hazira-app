@@ -1,11 +1,12 @@
 'use client'
-// HAZIRA-INQUIRIES-BOARD-V1
+// HAZIRA-INQUIRIES-BOARD-V2
 // לוח אירועים+צוות (הפקה טכנית / מחלקת תפעול). cfg קובע את הטבלאות; ברירת מחדל: הפקה טכנית.
 import { useEffect, useState, useRef, Fragment } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { getCached, setCached } from '@/lib/pageCache'
 import { getSessionUser, getProfile } from '@/lib/session'
+import HaziraLogo from '@/components/HaziraLogo'
 import * as XLSX from 'xlsx-js-style'
 import { HE_MONTHS, fmtDate, STATUSES, getStatus, DAYS, heDayName, VENUES, SLOTS, emptySlots, PROD_CFG } from './shared'
 
