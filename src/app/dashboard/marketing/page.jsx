@@ -2,6 +2,8 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { getSessionUser, getProfile } from '@/lib/session'
+import Billboards from './Billboards'
+// HAZIRA-MKT-BILLBOARDS-TAB-V1
 // HAZIRA-MARKETING-FASTLOAD-V1
 
 const TABS = [
@@ -9,6 +11,7 @@ const TABS = [
   { id: 'gantts',    label: 'גאנטים',  icon: 'ti-timeline-event' },
   { id: 'campaign',  label: 'קמפיין',  icon: 'ti-rocket' },
   { id: 'tasks',     label: 'משימות',  icon: 'ti-checklist' },
+  { id: 'billboards', label: 'תלייה עירונית', icon: 'ti-billboard' },
 ]
 
 const HE_DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
@@ -134,6 +137,7 @@ export default function MarketingPage() {
       {tab === 'gantts' && <Gantts />}
       {tab === 'campaign' && <Campaign />}
       {tab === 'tasks' && <MarketingTasks />}
+      {tab === 'billboards' && <Billboards />}
     </div>
   )
 }
