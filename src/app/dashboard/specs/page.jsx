@@ -1,9 +1,15 @@
 'use client'
-import VenuesPage from '../venues/page'
-import { GeneralSchedulesMode } from '../production/page'
-import * as XLSX from 'xlsx'
+// HAZIRA-SPECS-FASTLOAD-V1
+// ביצועים: האולמות והלוזים (שגוררים את כל דף ההפקה + xlsx-js-style) נטענים רק כשלוחצים על הטאב,
+// ספריית xlsx נטענת רק בייבוא קובץ, והשאילתות הבסיסיות נשמרות במטמון לביקור חוזר.
+import dynamic from 'next/dynamic'
 import { useEffect, useState, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
+import { getCached, setCached } from '@/lib/pageCache'
+
+const tabLoading = () => <div className="text-center text-gray-400 py-8 text-sm">טוען...</div>
+const VenuesPage = dynamic(() => import('../venues/page'), { ssr: false, loading: tabLoading })
+const GeneralSchedulesMode = dynamic(() => import('../production/page').then(m => m.GeneralSchedulesMode), { ssr: false, loading: tabLoading })
 
 const HE_MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר']
 function fmtDate(ds) {
@@ -216,9 +222,12 @@ function TemplatesMode({ allItems, categories, subcats, onLoadTemplate, onCompar
   }
 
   async function loadTemplates() {
+    const apply = (rows) => { setTemplates(rows.filter(t => !t.deleted_at)); setDeletedTemplates(rows.filter(t => t.deleted_at)) }
+    const cached = getCached('specs:templates')
+    if (cached) apply(cached)
     const { data } = await supabase.from('spec_templates').select('*').order('created_at', { ascending: false })
-    setTemplates((data || []).filter(t => !t.deleted_at))
-    setDeletedTemplates((data || []).filter(t => t.deleted_at))
+    setCached('specs:templates', data || [])
+    apply(data || [])
   }
 
   async function selectTemplate(id) {
@@ -552,7 +561,8 @@ function GeneralFilesMode() {
     } else if (isXlsx) {
       fetch(data.publicUrl)
         .then(r => r.arrayBuffer())
-        .then(buf => {
+        .then(async buf => {
+          const XLSX = await import('xlsx')
           const wb = XLSX.read(buf, { type: 'array' })
           const ws = wb.Sheets[wb.SheetNames[0]]
           const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
@@ -776,6 +786,9 @@ export default function SpecsPage() {
   }, [])
 
   useEffect(() => {
+    const apply = (d) => { setEvents(d.evs); setCategories(d.cats); setSubcats(d.subs); setAllItems(d.items); setTemplates(d.tmps); setLoading(false) }
+    const cached = getCached('specs:base')
+    if (cached) apply(cached)
     async function load() {
       const [{ data: evs }, { data: cats }, { data: subs }, { data: items }, { data: tmps }] = await Promise.all([
         supabase.from('events').select('id,title,date,venue').order('date'),
@@ -784,12 +797,9 @@ export default function SpecsPage() {
         supabase.from('equipment_items').select('*').order('name'),
         supabase.from('spec_templates').select('*').order('created_at', { ascending: false }),
       ])
-      setEvents(evs || [])
-      setCategories(cats || [])
-      setSubcats(subs || [])
-      setAllItems(items || [])
-      setTemplates(tmps || [])
-      setLoading(false)
+      const d = { evs: evs || [], cats: cats || [], subs: subs || [], items: items || [], tmps: tmps || [] }
+      setCached('specs:base', d)
+      apply(d)
     }
     load()
   }, [])
@@ -1147,7 +1157,8 @@ function ShowFoldersMode() {
     else if (isXlsx) {
       fetch(data.publicUrl)
         .then(r => r.arrayBuffer())
-        .then(buf => {
+        .then(async buf => {
+          const XLSX = await import('xlsx')
           const wb = XLSX.read(buf, { type: 'array' })
           const ws = wb.Sheets[wb.SheetNames[0]]
           const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' })
