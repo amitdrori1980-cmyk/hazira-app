@@ -64,6 +64,23 @@ export default function CalendarPage() {
   const [dragId, setDragId] = useState(null)
   const [dragOverId, setDragOverId] = useState(null)
   const [viewMode, setViewMode] = useState('month')
+  // HAZIRA-CAL-AGENDA-V1 — בנייד ברירת המחדל היא תצוגת רשימה (Agenda); במחשב אין שינוי
+  const [isMobile, setIsMobile] = useState(false)
+  const agendaTodayRef = useRef(null)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const apply = () => setIsMobile(mq.matches)
+    apply()
+    if (mq.matches) setViewMode('agenda')
+    mq.addEventListener ? mq.addEventListener('change', apply) : mq.addListener(apply)
+    return () => { mq.removeEventListener ? mq.removeEventListener('change', apply) : mq.removeListener(apply) }
+  }, [])
+  useEffect(() => {
+    if (viewMode !== 'agenda') return
+    const t = setTimeout(() => { agendaTodayRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, 150)
+    return () => clearTimeout(t)
+  }, [viewMode, calMonth, calYear])
   const [weekAnchor, setWeekAnchor] = useState(null)
   const [venues, setVenues] = useState([])
   const [selectedVenue, setSelectedVenue] = useState('all')
@@ -791,6 +808,7 @@ export default function CalendarPage() {
           </div>
           <div className="flex items-center gap-2">
             <div className="flex items-center border border-[#E0197D] rounded-lg overflow-hidden">
+              <button onClick={() => setViewMode('agenda')} className={`md:hidden text-[12px] px-3 py-1 ${viewMode === 'agenda' ? 'bg-[#E0197D] text-white' : 'bg-white text-[#E0197D] hover:bg-[#FCE4F3]'}`}>רשימה</button>
               <button onClick={() => setViewMode('month')} className={`text-[12px] px-3 py-1 ${viewMode === 'month' ? 'bg-[#E0197D] text-white' : 'bg-white text-[#E0197D] hover:bg-[#FCE4F3]'}`}>חודשי</button>
               <button onClick={() => { setViewMode('week'); setWeekAnchor(selectedDay || todayDs) }} className={`text-[12px] px-3 py-1 ${viewMode === 'week' ? 'bg-[#E0197D] text-white' : 'bg-white text-[#E0197D] hover:bg-[#FCE4F3]'}`}>שבועי</button>
             </div>
@@ -816,15 +834,108 @@ export default function CalendarPage() {
           </div>
         )}
 
+        {/* AGENDA (נייד): רשימה לפי ימים של החודש המוצג */}
+        {viewMode === 'agenda' && (() => {
+          const monthEvents = filteredEvents.filter(e => {
+            const start = e.date || ''
+            const end = (e.end_date && e.end_date >= start) ? e.end_date : start
+            const mStart = dateStr(calYear, calMonth, 1)
+            const mEnd = dateStr(calYear, calMonth, daysInMonth)
+            return start <= mEnd && end >= mStart
+          })
+          const days = []
+          for (let d = 1; d <= daysInMonth; d++) {
+            const ds = dateStr(calYear, calMonth, d)
+            const evs = monthEvents
+              .filter(e => e.date === ds || (e.end_date && e.end_date >= e.date && ds >= e.date && ds <= e.end_date))
+              .sort((a, b) => {
+                if (a.type === 'show' && b.type !== 'show') return -1
+                if (a.type !== 'show' && b.type === 'show') return 1
+                return (a.time || '').localeCompare(b.time || '')
+              })
+            const cons = dayConstraints(ds)
+            const scheds = dayLinks[ds] || []
+            const nTasks = tasksForDay(ds).length
+            const note = dayNotes[ds]
+            if (evs.length || scheds.length || nTasks || cons.length || note) days.push({ d, ds, evs, cons, scheds, nTasks, note })
+          }
+          const todayInMonth = todayDs.startsWith(`${calYear}-${String(calMonth + 1).padStart(2, '0')}`)
+          let anchorSet = false
+          return (
+            <div dir="rtl" className="flex flex-col gap-2 -mx-2">
+              {days.length === 0 && <div className="text-center text-gray-300 text-[13px] py-10">אין אירועים ב{HE_MONTHS[calMonth]}</div>}
+              {days.map(day => {
+                const isToday = day.ds === todayDs
+                const isPast = day.ds < todayDs
+                const heDay = HE_DAYS[new Date(calYear, calMonth, day.d).getDay()]
+                let ref = null
+                if (!anchorSet && todayInMonth && day.ds >= todayDs) { ref = agendaTodayRef; anchorSet = true }
+                const present = day.cons.filter(x => x.available), absent = day.cons.filter(x => !x.available)
+                return (
+                  <div key={day.ds} ref={ref} className={`rounded-xl border ${isToday ? 'border-[#E0197D] bg-[#FFF5FA]' : 'border-gray-100 bg-white'} ${isPast ? 'opacity-60' : ''} scroll-mt-20`}>
+                    <button onClick={() => setMobileDay(day.ds)} className="w-full flex items-center gap-3 px-3 pt-2.5 pb-1 text-right">
+                      <div className={`w-10 h-10 rounded-full flex flex-col items-center justify-center shrink-0 ${isToday ? 'bg-[#E0197D] text-white' : 'bg-gray-50 text-gray-700'}`}>
+                        <span className="text-[16px] font-bold leading-none">{day.d}</span>
+                        <span className="text-[9px] leading-none mt-0.5 opacity-80">{heDay}</span>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className={`text-[13px] font-semibold ${isToday ? 'text-[#E0197D]' : 'text-gray-800'}`}>{isToday ? 'היום' : `יום ${heDay}`} · {day.d} ב{HE_MONTHS[calMonth]}</div>
+                        <div className="text-[11px] text-gray-400 truncate">
+                          {day.evs.length ? `${day.evs.length} אירועים` : 'אין אירועים'}
+                          {present.length ? ` · נמצאים ${present.length}` : ''}{absent.length ? ` · לא נמצאים ${absent.length}` : ''}
+                          {day.nTasks ? ` · ${day.nTasks} משימות` : ''}
+                        </div>
+                      </div>
+                      <i className="ti ti-chevron-left text-gray-300" style={{ fontSize: 16 }} />
+                    </button>
+                    {day.evs.length > 0 && (
+                      <div className="flex flex-col gap-1.5 px-3 pb-3 pt-1">
+                        {day.evs.map(e => {
+                          const col = getTypeColors(e.type)
+                          const multi = e.end_date && e.end_date > e.date
+                          return (
+                            <button key={e.id} onClick={() => setMobileDay(day.ds)}
+                              className="w-full flex items-stretch gap-2.5 rounded-lg bg-white border border-gray-100 text-right overflow-hidden active:bg-gray-50">
+                              <div className="w-1.5 shrink-0" style={{ backgroundColor: col.text }} />
+                              <div className="w-12 shrink-0 py-2 text-[13px] font-semibold text-gray-700 tabular-nums">{e.time ? e.time.slice(0, 5) : (multi ? 'רב-יומי' : '—')}</div>
+                              <div className="flex-1 min-w-0 py-2 pl-2">
+                                <div className="text-[14px] font-medium text-gray-900 leading-snug">{e.title}</div>
+                                <div className="text-[11.5px] text-gray-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                                  {e.venue && <span>{e.venue}</span>}
+                                  {e.type && <span className="px-1.5 py-px rounded-full text-[10.5px]" style={{ backgroundColor: col.bg, color: col.text }}>{getTypeLabel(e.type)}</span>}
+                                </div>
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                    {(day.scheds.length > 0 || day.note) && (
+                      <div className="px-3 pb-3 -mt-1 flex flex-col gap-1">
+                        {day.scheds.map(l => (
+                          <a key={l.id} href={'/rundown/' + l.schedule_id} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 text-[12px] text-[#A0106A] font-medium">
+                            <i className="ti ti-list-details" style={{ fontSize: 14 }} /> {scheduleTitle(l.schedule_id)}
+                          </a>
+                        ))}
+                        {day.note && <div className="text-[12px] text-gray-500 bg-gray-50 rounded-md px-2 py-1">{day.note}</div>}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })()}
+
         {/* Day headers */}
-        <div className="grid grid-cols-7 gap-1.5 mb-1.5">
+        <div className={`grid grid-cols-7 gap-1.5 mb-1.5 ${viewMode === 'agenda' ? 'hidden' : ''}`}>
           {HE_DAYS.map(d => (
             <div key={d} className="text-center text-[12px] text-gray-400 font-medium py-1">{d}</div>
           ))}
         </div>
 
         {/* Days grid — שבועות עם פסים מתפרסים */}
-        <div className="flex flex-col gap-1.5">
+        <div className={`flex flex-col gap-1.5 ${viewMode === 'agenda' ? 'hidden' : ''}`}>
           {weekData.map((wd, wi) => (
             <div key={wi}>
               {viewMode === 'week' ? (
